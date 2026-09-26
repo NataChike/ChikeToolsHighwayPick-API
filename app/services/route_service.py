@@ -1,4 +1,3 @@
-import asyncio
 import logging
 from itertools import combinations
 
@@ -11,7 +10,7 @@ from app.models.inter_change import Interchange
 from app.models.lat_lng import LatLng
 from app.models.route_response import RouteResponse
 from app.models.segment_result import SegmentResult
-from app.services import geocoding, google_routes, here_routes
+from app.services import geocoding, google_routes, here_routes, highway_pricing
 from app.services.osm_junctions import JunctionsDataNotFoundError, extract_interchanges_along_route
 
 logger = logging.getLogger("highway_route")
@@ -199,29 +198,18 @@ class RouteService:
                     f'{d["distance_km"]}km' if d else "経路なし",
                 )
 
-            # 5. 高速区間(距離・時間・通行料金)は、IC入口->IC出口のペアごとにHERE Routing API
-            #    へ問い合わせてまとめて取得する。
-            #
-            #    Google Routes APIはIC座標を経路の端点にすると料金所を正しく認識できず
-            #    tollInfoが空になる問題が確認された。一方、HERE Routing APIで
-            #    「HERE自身がジオコーディングしたIC入口・出口の座標」を使うと、正しく
-            #    通行料金が取得できることを動作確認済み。距離・時間もこのレスポンスに
-            #    含まれるため、料金と同じソース(HERE)から一貫して取得している。
+            # 5. 料金・距離はローカルDB優先、時間はHERE。DB欠損時はHEREへ戻す。
             pairs = list(combinations(range(n), 2))
-            logger.info("高速区間(距離・時間・料金、IC間ペアごと、HERE API)を取得中…(%d件)", len(pairs))
-            here_semaphore = asyncio.Semaphore(settings.here_toll_concurrency)
-
-            async def fetch_route_info(i: int, j: int) -> dict:
-                async with here_semaphore:
-                    return await here_routes.get_route_info(entrance_coords[i], exit_coords[j])
-
-            here_results = await asyncio.gather(*[fetch_route_info(i, j) for i, j in pairs])
+            logger.info("高速区間の料金・距離・時間を取得中…(%d件)", len(pairs))
+            here_results = await highway_pricing.get_highway_infos(
+                interchanges_for_patterns, pairs, entrance_coords, exit_coords
+            )
             here_call_count = len(pairs)
 
             # [DEBUG] 全パターンの結果を出力(件数が多い場合はターミナルが長くなります)
             for (i, j), info in zip(pairs, here_results):
                 logger.info(
-                    "[DEBUG][HERE] %s -> %s: %.1fkm / %.1f分 / %d円",
+                    "[DEBUG][HIGHWAY] %s -> %s: %.1fkm / %.1f分 / %d円",
                     interchanges_for_patterns[i]["name"],
                     interchanges_for_patterns[j]["name"],
                     info["distance_km"],
@@ -259,6 +247,7 @@ class RouteService:
                         total_distance_km=round(approach["distance_km"] + highway["distance_km"] + departure["distance_km"], 1),
                         total_duration_min=round(approach["duration_min"] + highway["duration_min"] + departure["duration_min"], 1),
                         total_toll_yen=highway["toll_yen"],
+                        pricing_note=highway["pricing_note"],
                     )
                 )
 

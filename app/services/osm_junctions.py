@@ -32,8 +32,11 @@
 実行時に外部APIへ問い合わせることはしない。データが古い/不足している場合は、
 このファイルを直接メンテナンスすること。
 """
+import asyncio
 import json
+import logging
 import math
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -42,6 +45,7 @@ from app.services.polyline_utils import decode_polyline
 
 EARTH_RADIUS_M = 6371000.0
 BACKEND_ROOT = Path(__file__).resolve().parent.parent.parent
+logger = logging.getLogger("highway_route")
 
 
 def _haversine_m(p1: tuple[float, float], p2: tuple[float, float]) -> float:
@@ -143,6 +147,19 @@ def _junctions_in_bbox(bbox: tuple[float, float, float, float]) -> list[dict]:
 
 
 async def extract_interchanges_along_route(encoded_polyline: str) -> list[dict]:
+    # Keep the event loop available for worker heartbeats during CPU-heavy matching.
+    started = time.perf_counter()
+    logger.info("IC extraction started")
+    try:
+        result = await asyncio.to_thread(_extract_interchanges_along_route, encoded_polyline)
+    except Exception:
+        logger.exception("IC extraction failed after %.3fs", time.perf_counter() - started)
+        raise
+    logger.info("IC extraction completed: count=%d elapsed=%.3fs", len(result), time.perf_counter() - started)
+    return result
+
+
+def _extract_interchanges_along_route(encoded_polyline: str) -> list[dict]:
     """
     戻り値: [{name, entrance_lat, entrance_lng, exit_lat, exit_lng, type, order, progress_m}, ...]
             ルート通過順にソート済み、名称重複は除去
@@ -158,6 +175,7 @@ async def extract_interchanges_along_route(encoded_polyline: str) -> list[dict]:
 
     junctions = _junctions_in_bbox(bbox)
     here_coords = _load_here_coordinates()
+    logger.info("IC extraction workload: points=%d candidates=%d", len(points), len(junctions))
 
     # 累積距離(ルート起点からの距離)をポリライン各点について事前計算
     cumulative = [0.0]

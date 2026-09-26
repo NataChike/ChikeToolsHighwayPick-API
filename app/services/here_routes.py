@@ -1,5 +1,5 @@
 """
-HERE Routing API (v8) から通行料金(tolls)を取得するサービス。
+HERE Routing API (v8) から所要時間と代替用の料金・距離を取得するサービス。
 
 Google Routes APIでは、IC/JCTの座標を経路の端点(出発地・目的地)にすると
 料金所を正しく認識できず、通行料金が空になる問題が確認された。
@@ -7,10 +7,11 @@ HERE Routing APIで同じ区間(浦和IC -> 岩槻IC)をテストしたところ
 料金(fares)を含むレスポンスが返ってくることを確認したため、
 IC間の正確な通行料金の取得にはこちらを使う。
 
-距離・所要時間・IC/JCT一覧などその他の処理は引き続きGoogle側(google_routes.py /
-osm_junctions.py)を使い、通行料金の取得だけをこのモジュールに置き換えている。
+DBで料金・距離を取得できる場合はget_durationのみを使用する。
+DB欠損時はget_route_infoで従来の料金・距離・所要時間を取得する。
 """
 import logging
+import math
 
 import httpx
 
@@ -23,6 +24,31 @@ HERE_ROUTES_URL = "https://router.hereapi.com/v8/routes"
 
 class HereApiError(RuntimeError):
     pass
+
+
+async def get_duration(origin: tuple[float, float], destination: tuple[float, float]) -> float:
+    """Return driving minutes only; toll and distance values come from local data."""
+    params = {
+        "origin": f"{origin[0]},{origin[1]}",
+        "destination": f"{destination[0]},{destination[1]}",
+        "transportMode": "car", "departureTime": "any",
+        "return": "summary", "apiKey": settings.here_api_key,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.get(HERE_ROUTES_URL, params=params)
+        response.raise_for_status()
+        data = response.json()
+        sections = data["routes"][0]["sections"]
+        if not sections:
+            raise ValueError("Empty route")
+        durations = [section["summary"]["duration"] for section in sections]
+        if any(isinstance(value, bool) or not isinstance(value, (int, float))
+               or not math.isfinite(value) or value < 0 for value in durations):
+            raise ValueError("Invalid duration")
+        return round(sum(durations) / 60, 1)
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+        raise HereApiError("高速区間の所要時間を取得できませんでした。") from None
 
 
 async def get_route_info(origin: tuple[float, float], destination: tuple[float, float]) -> dict:
@@ -53,24 +79,38 @@ async def get_route_info(origin: tuple[float, float], destination: tuple[float, 
         "tolls[transponders]": "all",
         "apiKey": settings.here_api_key,
     }
-    async with httpx.AsyncClient(timeout=30) as client:
-        response = await client.get(HERE_ROUTES_URL, params=params)
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.get(HERE_ROUTES_URL, params=params)
+        response.raise_for_status()
+        data = response.json()
+    except (httpx.HTTPError, ValueError):
+        raise HereApiError("高速区間の料金・距離・所要時間を取得できませんでした。") from None
+    try:
+        return _route_info(data)
+    except (KeyError, IndexError, TypeError, AttributeError, ValueError, OverflowError):
+        raise HereApiError("高速区間の経路データが不正です。") from None
 
-    if response.status_code != 200:
-        raise HereApiError(f"HERE Routing APIへのリクエストに失敗しました: {response.text}")
 
-    data = response.json()
+def _route_info(data: dict) -> dict:
     routes = data.get("routes", [])
     if not routes:
-        logger.warning("[DEBUG][HERE] ルートが見つかりませんでした: %s -> %s", origin, destination)
-        return {"distance_km": 0.0, "duration_min": 0.0, "toll_yen": 0}
+        raise HereApiError("高速区間のルートが見つかりませんでした。")
 
     sections = routes[0].get("sections", [])
+    if not sections or any(
+        isinstance(s.get("summary", {}).get(key), bool)
+        or not isinstance(s.get("summary", {}).get(key), (int, float))
+        or not math.isfinite(s["summary"][key]) or s["summary"][key] < 0
+        for s in sections for key in ("length", "duration")
+    ):
+        raise HereApiError("高速区間の距離・所要時間が不正です。")
 
     total_distance_m = sum(s.get("summary", {}).get("length", 0) for s in sections)
     total_duration_s = sum(s.get("summary", {}).get("duration", 0) for s in sections)
 
     total_toll = 0
+    has_toll = False
     for section in sections:
         for toll in section.get("tolls", []):
             # 1つのtoll(料金システム、例: 首都高速・NEXCO)には、深夜割引・休日割引等
@@ -82,7 +122,14 @@ async def get_route_info(origin: tuple[float, float], destination: tuple[float, 
                 if fare.get("price", {}).get("currency") in (None, "JPY")
             ]
             if jpy_prices:
+                if any(isinstance(price, bool) or not isinstance(price, (int, float)) or not math.isfinite(price)
+                       or price < 0 or int(price) != price for price in jpy_prices):
+                    raise HereApiError("高速区間の料金データが不正です。")
                 total_toll += int(max(jpy_prices))
+                has_toll = True
+
+    if not has_toll:
+        raise HereApiError("高速区間の料金を取得できませんでした。")
 
     return {
         "distance_km": round(total_distance_m / 1000, 1),

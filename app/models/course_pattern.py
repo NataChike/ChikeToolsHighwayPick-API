@@ -18,3 +18,4 @@ class CoursePattern(BaseModel):
     total_distance_km: float
     total_duration_min: float
     total_toll_yen: int
+    pricing_note: str | None = None
