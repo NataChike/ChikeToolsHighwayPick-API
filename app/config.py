@@ -5,6 +5,7 @@ HERE_API_KEY: HERE Developer Portal (https://developer.here.com/) で発行し�
             (通行料金の取得に使用)。
 """
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field
 
 
 class Settings(BaseSettings):
@@ -12,6 +13,10 @@ class Settings(BaseSettings):
 
     google_maps_api_key: str = ""
     here_api_key: str = ""
+    abr_geocoder_url: str = "http://127.0.0.1:3000"
+    nominatim_url: str = "http://127.0.0.1:8090"
+    geocoding_local_timeout_seconds: float = Field(default=3.0, gt=0, le=10)
+    abr_min_score: float = Field(default=1.0, ge=0, le=1)
     # HERE Routes APIへの同時リクエスト数の上限(IC間の組み合わせ数分リクエストするため)
     here_toll_concurrency: int = 10
     # 事前取得したIC/JCTデータ(JSON、Overpassベースの単一座標)のパス。

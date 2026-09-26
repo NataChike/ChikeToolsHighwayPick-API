@@ -11,7 +11,7 @@ from app.models.inter_change import Interchange
 from app.models.lat_lng import LatLng
 from app.models.route_response import RouteResponse
 from app.models.segment_result import SegmentResult
-from app.services import google_routes, here_routes
+from app.services import geocoding, google_routes, here_routes
 from app.services.osm_junctions import JunctionsDataNotFoundError, extract_interchanges_along_route
 
 logger = logging.getLogger("highway_route")
@@ -92,10 +92,12 @@ class RouteService:
                 origin_ll = (req.origin_lat, req.origin_lng)
                 logger.info("出発地は現在地座標をそのまま使用: %s", origin_ll)
             else:
-                origin_ll = await google_routes.geocode(req.origin)
-                google_call_count += 1
-            dest_ll = await google_routes.geocode(req.destination)
-            google_call_count += 1
+                origin_result = await geocoding.geocode(req.origin)
+                origin_ll = origin_result.coordinates
+                google_call_count += int(origin_result.source == "google")
+            dest_result = await geocoding.geocode(req.destination)
+            dest_ll = dest_result.coordinates
+            google_call_count += int(dest_result.source == "google")
 
             # 2. 高速を含めた最速ルートを取得 (Google, 1件)
             logger.info("最速ルートを取得中…")
@@ -261,7 +263,7 @@ class RouteService:
                 )
 
             logger.info(
-                "APIリクエスト数: Google(Geocoding=2件 + 最速ルート=1件 + 一般道Matrix=2件)=%d件"
+                "APIリクエスト数: Google(Geocodingフォールバック + 最速ルート + 一般道Matrix)=%d件"
                 " + HERE(高速区間=%d件) = 合計 %d件(生成パターン数=%d、IC数=%d)",
                 google_call_count,
                 here_call_count,
@@ -280,6 +282,9 @@ class RouteService:
                 interchanges=[Interchange(**ic) for ic in (interchanges_for_patterns if truncated else usable_interchanges)],
                 patterns=sorted(patterns, key=lambda p: p.total_toll_yen),
             )
+        except geocoding.GeocodingError as e:
+            raise HTTPException(status_code=502, detail=str(e)) from None
+
         except google_routes.GoogleRoutesError as e:
             logger.exception("Google Routes APIエラー")
             raise HTTPException(status_code=502, detail=str(e))
