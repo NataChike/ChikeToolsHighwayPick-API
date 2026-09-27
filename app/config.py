@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     toll_rates_vehicle_type: str = "normal"
     toll_rates_fare: Literal["etc_toll", "normal_toll"] = "etc_toll"
     toll_rates_allow_normal_fallback: bool = True
+    toll_rates_time_unit: Literal["minutes", "seconds"] = "minutes"
     # HERE Routes APIへの同時リクエスト数の上限(IC間の組み合わせ数分リクエストするため)
     here_toll_concurrency: int = 10
     # 事前取得したIC/JCTデータ(JSON、Overpassベースの単一座標)のパス。

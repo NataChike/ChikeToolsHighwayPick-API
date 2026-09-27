@@ -204,7 +204,7 @@ class RouteService:
             here_results = await highway_pricing.get_highway_infos(
                 interchanges_for_patterns, pairs, entrance_coords, exit_coords
             )
-            here_call_count = len(pairs)
+            here_call_count = sum(info["here_call_count"] for info in here_results)
 
             # [DEBUG] 全パターンの結果を出力(件数が多い場合はターミナルが長くなります)
             for (i, j), info in zip(pairs, here_results):

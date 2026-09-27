@@ -8,7 +8,6 @@ from app.services import here_routes, toll_rates
 
 logger = logging.getLogger("highway_route")
 BACKEND_ROOT = Path(__file__).resolve().parent.parent.parent
-HERE_NOTE = "そのルートの距離と料金は正しくない可能性があります。"
 NORMAL_NOTE = "ETC料金のデータが無いため通常料金を表示しています。"
 
 
@@ -20,6 +19,7 @@ async def get_highway_infos(interchanges: list[dict], pairs: list[tuple[int, int
             toll_rates.lookup_many, BACKEND_ROOT / settings.toll_rates_db_path, names,
             vehicle_type=settings.toll_rates_vehicle_type, fare=settings.toll_rates_fare,
             allow_normal_fallback=settings.toll_rates_allow_normal_fallback,
+            time_unit=settings.toll_rates_time_unit,
         )
     except toll_rates.TollRatesError:
         logger.warning("Toll database unavailable; falling back to HERE for all candidates")
@@ -29,18 +29,27 @@ async def get_highway_infos(interchanges: list[dict], pairs: list[tuple[int, int
     async def fetch(i, j, names_pair):
         result = quotes.get(names_pair)
         quote = result.quote if result else None
-        async with semaphore:
-            if quote is None:
-                logger.info("Highway pricing source=here entry=%s exit=%s reason=%s",
-                            *names_pair, result.reason if result else "database_unavailable")
-                info = await here_routes.get_route_info(entrance_coords[i], exit_coords[j])
-                return {**info, "pricing_note": HERE_NOTE}
-            duration = await here_routes.get_duration(entrance_coords[i], exit_coords[j])
-            logger.info("Highway pricing source=sqlite entry=%s exit=%s fare=%s duration_source=here",
-                        *names_pair, "normal" if quote.normal_fare else "etc")
-            return {"distance_km": quote.distance_km, "duration_min": duration,
-                    "toll_yen": quote.toll_yen,
-                    "pricing_note": (NORMAL_NOTE if settings.toll_rates_fare == "etc_toll"
-                                     else "通常料金を表示しています。") if quote.normal_fare else None}
+        fields = ("toll_yen", "distance_km", "duration_min")
+        info = {field: getattr(quote, field) if quote else None for field in fields}
+        missing = {field for field, value in info.items() if value is None}
+        if missing:
+            async with semaphore:
+                fallback = await here_routes.get_route_info(
+                    entrance_coords[i], exit_coords[j], fields=missing
+                )
+            for field in missing:
+                info[field] = fallback[field]
+        sources = {field: "HERE" if field in missing else "DB" for field in fields}
+        logger.info(
+            "Highway pricing entry=%s exit=%s toll_source=%s distance_source=%s duration_source=%s "
+            "db_mode=%s via=%s reason=%s",
+            *names_pair, sources["toll_yen"], sources["distance_km"], sources["duration_min"],
+            "sum" if quote and quote.via_names else "direct", (" -> ".join(quote.via_names) or "-") if quote else "-",
+            result.reason if result else "database_unavailable",
+        )
+        info["pricing_note"] = (NORMAL_NOTE if settings.toll_rates_fare == "etc_toll"
+                                else "通常料金を表示しています。") if quote and quote.normal_fare else None
+        info["here_call_count"] = int(bool(missing))
+        return info
 
     return await asyncio.gather(*[fetch(i, j, pair) for (i, j), pair in zip(pairs, names)])
