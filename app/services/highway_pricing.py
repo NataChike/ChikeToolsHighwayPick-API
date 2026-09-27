@@ -33,10 +33,18 @@ async def get_highway_infos(interchanges: list[dict], pairs: list[tuple[int, int
         info = {field: getattr(quote, field) if quote else None for field in fields}
         missing = {field for field, value in info.items() if value is None}
         if missing:
-            async with semaphore:
-                fallback = await here_routes.get_route_info(
-                    entrance_coords[i], exit_coords[j], fields=missing
+            try:
+                async with semaphore:
+                    fallback = await here_routes.get_route_info(
+                        entrance_coords[i], exit_coords[j], fields=missing
+                    )
+            except here_routes.HereApiError as exc:
+                logger.error(
+                    "HERE fallback failed entry=%s exit=%s requested=%s reason=%s status=%s field=%s",
+                    *names_pair, ",".join(sorted(missing)), exc.reason,
+                    exc.status if exc.status is not None else "-", exc.field or "-",
                 )
+                raise
             for field in missing:
                 info[field] = fallback[field]
         sources = {field: "HERE" if field in missing else "DB" for field in fields}
