@@ -95,6 +95,8 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
         raise TollRatesError("料金区分の設定が不正です。")
     if time_unit not in {"minutes", "seconds"}:
         raise TollRatesError("所要時間の単位設定が不正です。")
+    if not pairs:
+        return {}
     grouped = defaultdict(list)
     node_names = defaultdict(set)
     outgoing = defaultdict(set)
@@ -103,11 +105,46 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
         # mode=ro prevents creating a new empty DB when deployment paths are wrong.
         with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as conn:
             conn.row_factory = sqlite3.Row
-            rows = conn.execute(
-                "SELECT from_ic_jct_name, to_ic_jct_name, normal_toll, etc_toll, "
-                "distance, time, search_date FROM toll_rates WHERE vehicle_type = ?",
-                (vehicle_type,),
+            # Keep only endpoint aliases and rows that can participate in a
+            # requested direct or two-segment lookup. Loading the entire table
+            # caused a large per-request memory spike after the DB grew.
+            aliases = defaultdict(set)
+            endpoint_rows = conn.execute(
+                "SELECT from_ic_jct_name AS name FROM toll_rates WHERE vehicle_type = ? "
+                "UNION SELECT to_ic_jct_name AS name FROM toll_rates WHERE vehicle_type = ?",
+                (vehicle_type, vehicle_type),
             )
+            for endpoint in endpoint_rows:
+                name = endpoint["name"]
+                if isinstance(name, str) and name:
+                    aliases[_key(name)].add(name)
+            for key, names in aliases.items():
+                node_names[key].update(names)
+
+            start_keys = {_key(start) for start, _ in pairs}
+            end_keys = {_key(end) for _, end in pairs}
+            start_names = sorted({name for key in start_keys for name in aliases.get(key, ())})
+            end_names = sorted({name for key in end_keys for name in aliases.get(key, ())})
+            conditions, params = [], [vehicle_type]
+            if start_names:
+                conditions.append(
+                    f"from_ic_jct_name IN ({','.join('?' for _ in start_names)})"
+                )
+                params.extend(start_names)
+            if end_names:
+                conditions.append(
+                    f"to_ic_jct_name IN ({','.join('?' for _ in end_names)})"
+                )
+                params.extend(end_names)
+            if not conditions:
+                rows = ()
+            else:
+                rows = conn.execute(
+                    "SELECT from_ic_jct_name, to_ic_jct_name, normal_toll, etc_toll, "
+                    "distance, time, search_date FROM toll_rates WHERE vehicle_type = ? AND ("
+                    + " OR ".join(conditions) + ")",
+                    params,
+                )
             for row in rows:
                 a, b = row["from_ic_jct_name"], row["to_ic_jct_name"]
                 if not isinstance(a, str) or not isinstance(b, str) or not a or not b:
