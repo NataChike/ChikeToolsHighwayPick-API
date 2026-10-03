@@ -136,10 +136,19 @@ class RouteService:
             here_results = await highway_pricing.get_highway_infos(
                 interchanges_for_patterns, pairs, entrance_coords, exit_coords
             )
-            here_call_count = sum(info["here_call_count"] for info in here_results)
+            here_call_count = sum(info["here_call_count"] if info is not None else 1 for info in here_results)
+            skipped_pairs = sum(info is None for info in here_results)
+            logger.info("高速区間の取得結果: 成功=%d件、取得不可で除外=%d件", len(pairs) - skipped_pairs, skipped_pairs)
+            if pairs and skipped_pairs == len(pairs):
+                raise here_routes.HereApiError(
+                    "候補区間すべてで必要な料金・距離・所要時間を取得できませんでした。",
+                    reason="all_candidates_failed",
+                )
 
             # [DEBUG] 全パターンの結果を出力(件数が多い場合はターミナルが長くなります)
             for (i, j), info in zip(pairs, here_results):
+                if info is None:
+                    continue
                 logger.info(
                     "[DEBUG][HIGHWAY] %s -> %s: %.1fkm / %.1f分 / %d円",
                     interchanges_for_patterns[i]["name"],
@@ -162,6 +171,8 @@ class RouteService:
                     continue
 
                 highway = info_by_pair[(i, j)]
+                if highway is None:
+                    continue
 
                 patterns.append(
                     CoursePattern(
@@ -199,7 +210,10 @@ class RouteService:
                 fastest_route_distance_km=fastest["distance_km"],
                 fastest_route_duration_min=fastest["duration_min"],
                 fastest_route_toll_yen=fastest["toll_yen"],
-                toll_estimation_note=None,
+                toll_estimation_note=(
+                    f"料金・距離・所要時間を取得できなかった{skipped_pairs}区間の候補を除外しています。"
+                    if skipped_pairs else None
+                ),
                 interchanges=[Interchange(**ic) for ic in usable_interchanges],
                 patterns=sorted(patterns, key=lambda p: p.total_toll_yen),
             )

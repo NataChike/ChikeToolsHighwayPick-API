@@ -12,7 +12,7 @@ NORMAL_NOTE = "ETC料金のデータが無いため通常料金を表示して�
 
 
 async def get_highway_infos(interchanges: list[dict], pairs: list[tuple[int, int]],
-                           entrance_coords, exit_coords) -> list[dict]:
+                           entrance_coords, exit_coords) -> list[dict | None]:
     names = [(interchanges[i]["name"], interchanges[j]["name"]) for i, j in pairs]
     try:
         quotes = await asyncio.to_thread(
@@ -39,6 +39,13 @@ async def get_highway_infos(interchanges: list[dict], pairs: list[tuple[int, int
                         entrance_coords[i], exit_coords[j], fields=missing
                     )
             except here_routes.HereApiError as exc:
+                if exc.reason in {"no_route", "no_sections", "missing_toll_data", "missing_summary_field"}:
+                    logger.warning(
+                        "Skipping highway pair entry=%s exit=%s requested=%s reason=%s status=%s field=%s",
+                        *names_pair, ",".join(sorted(missing)), exc.reason,
+                        exc.status if exc.status is not None else "-", exc.field or "-",
+                    )
+                    return None
                 logger.error(
                     "HERE fallback failed entry=%s exit=%s requested=%s reason=%s status=%s field=%s",
                     *names_pair, ",".join(sorted(missing)), exc.reason,
@@ -60,4 +67,12 @@ async def get_highway_infos(interchanges: list[dict], pairs: list[tuple[int, int
         info["here_call_count"] = int(bool(missing))
         return info
 
-    return await asyncio.gather(*[fetch(i, j, pair) for (i, j), pair in zip(pairs, names)])
+    tasks = [asyncio.create_task(fetch(i, j, pair)) for (i, j), pair in zip(pairs, names)]
+    try:
+        return await asyncio.gather(*tasks)
+    finally:
+        # A fatal error must not leave queued HERE calls running after the response.
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
