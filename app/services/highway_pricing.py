@@ -20,11 +20,19 @@ async def get_highway_infos(interchanges: list[dict], pairs: list[tuple[int, int
             vehicle_type=settings.toll_rates_vehicle_type, fare=settings.toll_rates_fare,
             allow_normal_fallback=settings.toll_rates_allow_normal_fallback,
             time_unit=settings.toll_rates_time_unit,
+            route_names=[ic["name"] for ic in interchanges],
         )
     except toll_rates.TollRatesError:
         logger.warning("Toll database unavailable; falling back to HERE for all candidates")
         quotes = {}
     semaphore = asyncio.Semaphore(settings.here_toll_concurrency)
+    logger.info(
+        "DB lookup summary: pairs=%d direct=%d aggregated=%d missing=%d",
+        len(names),
+        sum(bool(r.quote) and not r.quote.via_names for r in quotes.values()),
+        sum(bool(r.quote) and bool(r.quote.via_names) for r in quotes.values()),
+        sum(not quotes.get(pair) or quotes[pair].quote is None for pair in names),
+    )
 
     async def fetch(i, j, names_pair):
         result = quotes.get(names_pair)
@@ -63,7 +71,10 @@ async def get_highway_infos(interchanges: list[dict], pairs: list[tuple[int, int
             result.reason if result else "database_unavailable",
         )
         info["pricing_note"] = (NORMAL_NOTE if settings.toll_rates_fare == "etc_toll"
-                                else "通常料金を表示しています。") if quote and quote.normal_fare else None
+                                else "通常料金を表示しています。") if quote and quote.normal_fare and "toll_yen" not in missing else None
+        if quote and quote.via_names and "toll_yen" not in missing:
+            combined_note = "DBの区間料金を合算した金額です（経由: " + " → ".join(quote.via_names) + "）。"
+            info["pricing_note"] = (info["pricing_note"] or "") + combined_note
         info["here_call_count"] = int(bool(missing))
         return info
 

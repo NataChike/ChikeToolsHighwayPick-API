@@ -32,8 +32,17 @@ def _name(value: str) -> str:
     return "".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
-def _key(value: str) -> str:
+def _alias_name(value: str) -> str:
     value = _name(value)
+    # This DB uses a tariff-boundary label for the Tohoku side of Kawaguchi.
+    # Keep other parentheses (road names, U-turn conditions) distinct.
+    if value == _name("川口JCT(浦和本線)"):
+        value = _name("川口JCT")
+    return value
+
+
+def _key(value: str) -> str:
+    value = _alias_name(value)
     for suffix in ("インターチェンジ", "ジャンクション", "jct", "ic"):
         if value.endswith(suffix):
             return value[:-len(suffix)]
@@ -112,7 +121,8 @@ def registered_names(db_path: Path, names: list[str], *,
 def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
                 vehicle_type: str = "normal", fare: str = "etc_toll",
                 allow_normal_fallback: bool = False,
-                time_unit: str = "minutes") -> dict[tuple[str, str], LookupResult]:
+                time_unit: str = "minutes",
+                route_names: list[str] | None = None) -> dict[tuple[str, str], LookupResult]:
     if fare not in {"etc_toll", "normal_toll"}:
         raise TollRatesError("料金区分の設定が不正です。")
     if time_unit not in {"minutes", "seconds"}:
@@ -123,13 +133,12 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
     node_names = defaultdict(set)
     outgoing = defaultdict(set)
     incoming = defaultdict(set)
+    route_keys = [_key(name) for name in route_names] if route_names is not None else None
     try:
         # mode=ro prevents creating a new empty DB when deployment paths are wrong.
         with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as conn:
             conn.row_factory = sqlite3.Row
-            # Keep only endpoint aliases and rows that can participate in a
-            # requested direct or two-segment lookup. Loading the entire table
-            # caused a large per-request memory spike after the DB grew.
+            # Load only the route corridor, or the legacy two-segment endpoints.
             aliases = defaultdict(set)
             endpoint_rows = conn.execute(
                 "SELECT from_ic_jct_name AS name FROM toll_rates WHERE vehicle_type = ? "
@@ -158,7 +167,26 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
                     f"to_ic_jct_name IN ({','.join('?' for _ in end_names)})"
                 )
                 params.extend(end_names)
-            if not conditions:
+            if route_keys is not None:
+                corridor_keys = set(route_keys)
+                corridor_names = sorted({name for key in corridor_keys for name in aliases.get(key, ())})
+
+                def corridor_rows():
+                    # Small batches also work with SQLite's older variable limits.
+                    for offset in range(0, len(corridor_names), 400):
+                        batch = corridor_names[offset:offset + 400]
+                        selected = conn.execute(
+                            "SELECT from_ic_jct_name, to_ic_jct_name, normal_toll, etc_toll, "
+                            "distance, time, search_date FROM toll_rates WHERE vehicle_type = ? "
+                            f"AND from_ic_jct_name IN ({','.join('?' for _ in batch)})",
+                            [vehicle_type, *batch],
+                        )
+                        for row in selected:
+                            if isinstance(row["to_ic_jct_name"], str) and _key(row["to_ic_jct_name"]) in corridor_keys:
+                                yield row
+
+                rows = corridor_rows()
+            elif not conditions:
                 rows = ()
             else:
                 rows = conn.execute(
@@ -191,7 +219,7 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
                  == (_name(pair[0]), _name(pair[1]))]
         if exact:
             rows = exact
-        raw_pairs = {(_name(row["from_ic_jct_name"]), _name(row["to_ic_jct_name"])) for row in rows}
+        raw_pairs = {(_alias_name(row["from_ic_jct_name"]), _alias_name(row["to_ic_jct_name"])) for row in rows}
         if not rows:
             result = LookupResult(None, "not_found")
         elif len(raw_pairs) != 1:
@@ -201,11 +229,81 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
         cache[pair] = result
         return result
 
+    def summed(a, b):
+        return round(a + b, 6) if a is not None and b is not None else None
+
+    def rank(quote):
+        # Prefer known fares, then more DB fields, then fewer tariff segments.
+        return (quote.toll_yen is None,
+                sum(v is None for v in (quote.toll_yen, quote.distance_km, quote.duration_min)),
+                len(quote.via_names),
+                quote.distance_km if quote.distance_km is not None else math.inf,
+                quote.toll_yen if quote.toll_yen is not None else math.inf,
+                quote.via_names)
+
+    route_positions = {_name(name): i for i, name in enumerate(route_names or [])}
+    key_positions = defaultdict(list)
+    for i, key in enumerate(route_keys or []):
+        key_positions[key].append(i)
+
+    def route_position(name):
+        if _name(name) in route_positions:
+            return route_positions[_name(name)]
+        positions = key_positions.get(_key(name), ())
+        return positions[0] if len(positions) == 1 else None
+    route_cache = {}
+
+    def route_connections(start_index):
+        if start_index in route_cache:
+            return route_cache[start_index]
+        states = {start_index: {7: TollQuote(0, 0, duration_min=0)}}
+        for end_index in range(start_index + 1, len(route_names)):
+            candidates = {}
+            for middle_index, variants in list(states.items()):
+                if middle_index >= end_index:
+                    continue
+                middle_name = route_names[middle_index]
+                if _key(middle_name) == _key(route_names[end_index]):
+                    continue
+                # Joining tariff segments at ordinary ICs can charge entry fees twice.
+                if middle_index != start_index and not (
+                    "jct" in _name(middle_name) or "ジャンクション" in middle_name
+                ):
+                    continue
+                edge = direct((middle_name, route_names[end_index])).quote
+                if edge is None:
+                    continue
+                for previous in variants.values():
+                    quote = TollQuote(
+                        summed(previous.toll_yen, edge.toll_yen),
+                        summed(previous.distance_km, edge.distance_km),
+                        previous.normal_fare or edge.normal_fare,
+                        previous.via_names + ((middle_name,) if middle_index != start_index else ()),
+                        summed(previous.duration_min, edge.duration_min),
+                    )
+                    mask = sum(1 << i for i, v in enumerate(
+                        (quote.toll_yen, quote.distance_km, quote.duration_min)) if v is not None)
+                    if mask and (mask not in candidates or rank(quote) < rank(candidates[mask])):
+                        candidates[mask] = quote
+            if candidates:
+                states[end_index] = candidates
+        route_cache[start_index] = states
+        return states
+
     results = {}
     for pair in pairs:
         result = direct(pair)
         # A conflicting or invalid direct record is not silently bypassed.
-        if result.reason == "not_found":
+        if result.reason == "not_found" and route_names is not None:
+            start = route_position(pair[0])
+            end = route_position(pair[1])
+            if start is not None and end is not None and start < end:
+                candidates = route_connections(start).get(end, {}).values()
+                if candidates:
+                    quote = min(candidates, key=rank)
+                    if quote.via_names:
+                        result = LookupResult(quote, "aggregated_route_segments")
+        elif result.reason == "not_found":
             start, end = _key(pair[0]), _key(pair[1])
             candidates = []
             if start != end:
@@ -218,8 +316,6 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
                     second = direct((name, pair[1])).quote
                     if first is None or second is None:
                         continue
-                    def summed(a, b):
-                        return round(a + b, 6) if a is not None and b is not None else None
                     toll = summed(first.toll_yen, second.toll_yen)
                     distance = summed(first.distance_km, second.distance_km)
                     duration = summed(first.duration_min, second.duration_min)
