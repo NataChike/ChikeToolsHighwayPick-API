@@ -42,13 +42,8 @@ class Settings(BaseSettings):
     here_ic_coordinates_path: str = "data/here_ic_coordinates.json"
     # 経路とICの紐付け判定に使う許容距離(メートル)
     junction_match_radius_m: float = 80.0
-    # 検出ICが多すぎる場合の安全上限。
-    # 高速区間(距離・時間・料金)はIC間の全組み合わせパターンごとにHERE Routing APIへ
-    # 個別リクエストするため、上限を上げるとAPIリクエスト数は組み合わせ数(N choose 2)で増える。
+    # Legacy settings retained for deployment compatibility; no thinning is applied.
     max_interchanges: int = 20
-    # IC間の最小間隔(km)。これより近いIC同士のペアは、HERE Routing APIの通行料金が
-    # 不安定になる(0円になる等)ことが動作確認で分かったため、この間隔未満になる
-    # ICは間引いて候補から除外する(ただし最初と最後のICは必ず残す)。
     min_interchange_spacing_km: float = 10.0
     frontend_origin: str = "http://localhost:5173"
     # レート制限: 同一IPからの/api/routeリクエストを一定時間内に一定回数までに制限する

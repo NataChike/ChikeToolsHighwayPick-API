@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from itertools import combinations
 
@@ -10,74 +11,13 @@ from app.models.inter_change import Interchange
 from app.models.lat_lng import LatLng
 from app.models.route_response import RouteResponse
 from app.models.segment_result import SegmentResult
-from app.services import geocoding, google_routes, here_routes, highway_pricing
+from app.services import geocoding, google_routes, here_routes, highway_pricing, toll_rates
+from app.services.highway_pricing import BACKEND_ROOT
 from app.services.osm_junctions import JunctionsDataNotFoundError, extract_interchanges_along_route
 
 logger = logging.getLogger("highway_route")
 
 class RouteService:
-    @staticmethod
-    def _enforce_min_spacing(interchanges: list[dict], min_spacing_km: float) -> list[dict]:
-        """
-        通過順ソート済みのIC/JCTリストから、直前に残したICとの間隔(progress_m)が
-        min_spacing_km未満のものを間引く。HERE Routing APIは、IC間の距離が短すぎる
-        (だいたい10km未満)ペアだと通行料金が不安定になる(0円になる等)ことが
-        動作確認で分かったため、そもそも短すぎる間隔のICをペア候補から除外する。
-
-        最初と最後のICは、出発地に最も近い入口・目的地に最も近い出口として重要なため、
-        間隔条件を満たさなくても必ず残す。
-        """
-        n = len(interchanges)
-        if n <= 2:
-            return interchanges
-
-        min_spacing_m = min_spacing_km * 1000
-        kept = [interchanges[0]]
-        for ic in interchanges[1:-1]:
-            if ic["progress_m"] - kept[-1]["progress_m"] >= min_spacing_m:
-                kept.append(ic)
-
-        last = interchanges[-1]
-        if last["progress_m"] - kept[-1]["progress_m"] >= min_spacing_m:
-            kept.append(last)
-        elif len(kept) > 1:
-            # 最後のICが直前の1件と近すぎる場合、直前の1件を最後のICで置き換える
-            # (出発地に最も近い入口である先頭は必ず残す)
-            kept[-1] = last
-        else:
-            kept.append(last)
-
-        return kept
-
-    @staticmethod
-    def _thin_by_distance(interchanges: list[dict], max_count: int) -> list[dict]:
-        """
-        通過順ソート済みのIC/JCTリストを、ルート上の実距離(progress_m)を基準に間引く。
-        最遠点サンプリング(farthest-point sampling)を使い、既に選ばれた点から
-        最も離れている点を1つずつ追加していく。これにより、
-        - 最初(出発地に最も近い入口)と最後(目的地に最も近い出口)は必ず残る
-        - 密集区間に偏らず、ルート全体に散らばった点が選ばれる
-        - 候補が十分にある限り、指定した上限(max_count)を使い切る
-        """
-        n = len(interchanges)
-        if max_count <= 1 or n <= max_count:
-            return interchanges
-        if max_count == 2:
-            return [interchanges[0], interchanges[-1]]
-
-        selected = [0, n - 1]
-        while len(selected) < max_count:
-            best_idx, best_dist = None, -1.0
-            for idx in range(n):
-                if idx in selected:
-                    continue
-                nearest_dist = min(abs(interchanges[idx]["progress_m"] - interchanges[s]["progress_m"]) for s in selected)
-                if nearest_dist > best_dist:
-                    best_dist = nearest_dist
-                    best_idx = idx
-            selected.append(best_idx)
-
-        return [interchanges[i] for i in sorted(selected)]
 
     async def compute_route_patterns(self, req):
         try:
@@ -114,17 +54,31 @@ class RouteService:
                 or "(なし)",
             )
 
-            # JCT(ジャンクション)は高速道路同士の接続のみで一般道への出入口を持たないため、
-            # コースパターンの入口・出口としては使えない。ICのみを候補として残す。
-            usable_interchanges = [ic for ic in interchanges_raw if ic["type"] == "IC"]
+            # JCT is eligible when the selected vehicle has a DB endpoint record.
+            junction_names = [ic["name"] for ic in interchanges_raw if ic["type"] == "JCT"]
+            registered_junctions = set()
+            if junction_names:
+                try:
+                    registered_junctions = await asyncio.to_thread(
+                        toll_rates.registered_names,
+                        BACKEND_ROOT / settings.toll_rates_db_path,
+                        junction_names,
+                        vehicle_type=settings.toll_rates_vehicle_type,
+                    )
+                except toll_rates.TollRatesError:
+                    logger.warning("Cannot verify JCT names in toll database; keeping IC candidates only")
+            usable_interchanges = [
+                ic for ic in interchanges_raw
+                if ic["type"] == "IC" or ic["name"] in registered_junctions
+            ]
             if len(usable_interchanges) < len(interchanges_raw):
                 logger.info(
-                    "JCTを除外しました(入口・出口として使えるICのみ): %d件 -> %d件",
+                    "DB未登録のJCTを除外しました: %d件 -> %d件",
                     len(interchanges_raw),
                     len(usable_interchanges),
                 )
                 logger.info(
-                    "入口・出口の候補となるIC一覧: %s",
+                    "入口・出口の候補となるIC/JCT一覧: %s",
                     " -> ".join(ic["name"] for ic in usable_interchanges) or "(なし)",
                 )
 
@@ -140,51 +94,29 @@ class RouteService:
                     patterns=[],
                 )
 
-            # まず、IC間の距離が近すぎる(HERE Routing APIの通行料金が不安定になりやすい)
-            # ものを間引く。
-            spaced_interchanges = self._enforce_min_spacing(usable_interchanges, settings.min_interchange_spacing_km)
-            if len(spaced_interchanges) < len(usable_interchanges):
-                logger.info(
-                    "IC間の最小間隔(%.1fkm)未満のものを間引きました: %d件 -> %d件",
-                    settings.min_interchange_spacing_km,
-                    len(usable_interchanges),
-                    len(spaced_interchanges),
-                )
-                logger.info(
-                    "間隔フィルタ後のIC/JCT一覧: %s",
-                    " -> ".join(ic["name"] for ic in spaced_interchanges),
-                )
-
-            # 次に、検出IC数が多すぎる場合は、ルート上の実距離を基準に(密集区間に偏らないよう)間引く。
-            # HERE側の呼び出しがIC組み合わせ数(N choose 2)で増えるため、上限はコスト対策も兼ねる。
-            interchanges_for_patterns = spaced_interchanges
-            truncated = len(spaced_interchanges) < len(usable_interchanges)
-            if len(spaced_interchanges) > settings.max_interchanges:
-                truncated = True
-                interchanges_for_patterns = self._thin_by_distance(spaced_interchanges, settings.max_interchanges)
-                logger.warning(
-                    "IC数(%d)が上限(%d)を超えたため、距離ベースでさらに間引きました -> %d件で計算",
-                    len(spaced_interchanges),
-                    settings.max_interchanges,
-                    len(interchanges_for_patterns),
-                )
-                logger.info(
-                    "間引き後のIC/JCT一覧: %s",
-                    " -> ".join(ic["name"] for ic in interchanges_for_patterns),
-                )
+            interchanges_for_patterns = usable_interchanges
+            logger.info("全IC/JCT候補を間引かずに計算します: %d件", len(interchanges_for_patterns))
 
             n = len(interchanges_for_patterns)
             entrance_coords = [(ic["entrance_lat"], ic["entrance_lng"]) for ic in interchanges_for_patterns]
             exit_coords = [(ic["exit_lat"], ic["exit_lng"]) for ic in interchanges_for_patterns]
 
-            # 4. 一般道区間をRoute Matrixでまとめて取得 (Google, 2件)
-            #    出発地->各ICの「入口」、各ICの「出口」->目的地、をそれぞれ1回のリクエストで
+            # 4. 一般道区間をRoute Matrixでまとめて取得する。
+            #    625候補ずつ分割し、全候補について入口・出口への経路を取得する。
             logger.info("一般道区間(出発地->IC入口, IC出口->目的地)をまとめて取得中…")
-            approach_matrix = await google_routes.compute_route_matrix([origin_ll], entrance_coords, avoid_highways=True)
-            departure_matrix = await google_routes.compute_route_matrix(exit_coords, [dest_ll], avoid_highways=True)
-            google_call_count += 2
-            approach_results = approach_matrix[0]  # [IC0入口への結果, IC1入口への結果, ...]
-            departure_results = [row[0] for row in departure_matrix]  # [IC0出口からの結果, ...]
+            approach_results = []
+            departure_results = []
+            # Coordinate-only TRAFFIC_AWARE matrices allow at most 625 elements.
+            for offset in range(0, n, 625):
+                approach_matrix = await google_routes.compute_route_matrix(
+                    [origin_ll], entrance_coords[offset:offset + 625], avoid_highways=True
+                )
+                departure_matrix = await google_routes.compute_route_matrix(
+                    exit_coords[offset:offset + 625], [dest_ll], avoid_highways=True
+                )
+                google_call_count += 2
+                approach_results.extend(approach_matrix[0])
+                departure_results.extend(row[0] for row in departure_matrix)
 
             # [DEBUG] 各ICの一般道区間の距離を出力
             for idx, ic in enumerate(interchanges_for_patterns):
@@ -268,7 +200,7 @@ class RouteService:
                 fastest_route_duration_min=fastest["duration_min"],
                 fastest_route_toll_yen=fastest["toll_yen"],
                 toll_estimation_note=None,
-                interchanges=[Interchange(**ic) for ic in (interchanges_for_patterns if truncated else usable_interchanges)],
+                interchanges=[Interchange(**ic) for ic in usable_interchanges],
                 patterns=sorted(patterns, key=lambda p: p.total_toll_yen),
             )
         except geocoding.GeocodingError as e:

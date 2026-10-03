@@ -87,6 +87,28 @@ def _quote(rows, fare, allow_normal_fallback, time_unit) -> LookupResult:
     return LookupResult(quote, "matched" if complete else "partial_match")
 
 
+def registered_names(db_path: Path, names: list[str], *,
+                     vehicle_type: str = "normal") -> set[str]:
+    """Return requested names found at either endpoint for the selected vehicle."""
+    if not names:
+        return set()
+    requested_keys = {_key(name) for name in names}
+    found_keys = set()
+    try:
+        with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as conn:
+            rows = conn.execute(
+                "SELECT from_ic_jct_name FROM toll_rates WHERE vehicle_type = ? "
+                "UNION SELECT to_ic_jct_name FROM toll_rates WHERE vehicle_type = ?",
+                (vehicle_type, vehicle_type),
+            )
+            for (name,) in rows:
+                if isinstance(name, str) and name and _key(name) in requested_keys:
+                    found_keys.add(_key(name))
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        raise TollRatesError("料金データベースのIC/JCT名を確認できません。") from exc
+    return {name for name in names if _key(name) in found_keys}
+
+
 def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
                 vehicle_type: str = "normal", fare: str = "etc_toll",
                 allow_normal_fallback: bool = False,
