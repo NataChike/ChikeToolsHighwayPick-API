@@ -14,19 +14,24 @@ from app.services import google_routes
 logger = logging.getLogger("highway_route")
 
 _DIGITS = r"[0-9０-９]+"
-_CONNECTOR = r"(?:丁目|番地?の?|の|[-－‐‑‒–—−])"
+_HYPHENS = "－‐‑‒–—−"
 _ADDRESS_NUMBERS = re.compile(
-    rf"(?<![0-9０-９第]){_DIGITS}(?:[ \t]*{_CONNECTOR}[ \t]*{_DIGITS})+"
-    rf"(?:[ \t]*(?:番地?|号))?(?=$|\s)"
-    rf"|(?<![0-9０-９第]){_DIGITS}[ \t]*番地?(?=$|\s)"
+    rf"(?<![0-9０-９第〒{_HYPHENS}-]){_DIGITS}"
+    rf"(?:[ \t]*[-{_HYPHENS}][ \t]*{_DIGITS})+(?=$|\s)"
 )
 
 
 def normalize_address(address: str) -> str:
-    """Normalize numeric address blocks, leaving town and facility names intact."""
+    """Expand hyphenated address blocks, preserving explicit Japanese notation."""
     def replace(match):
-        numbers = re.findall(_DIGITS, match.group())
-        return "-".join(unicodedata.normalize("NFKC", number) for number in numbers)
+        numbers = [unicodedata.normalize("NFKC", number)
+                   for number in re.findall(_DIGITS, match.group())]
+        if len(numbers) == 3:
+            return f"{numbers[0]}丁目{numbers[1]}番{numbers[2]}号"
+        if len(numbers) == 2:
+            return f"{numbers[0]}番{numbers[1]}号"
+        # Longer blocks may include room numbers; do not guess their structure.
+        return match.group()
     return _ADDRESS_NUMBERS.sub(replace, address.strip())
 
 
