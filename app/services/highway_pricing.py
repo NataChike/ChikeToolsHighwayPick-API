@@ -12,7 +12,9 @@ NORMAL_NOTE = "ETC料金のデータが無いため通常料金を表示して�
 
 
 async def get_highway_infos(interchanges: list[dict], pairs: list[tuple[int, int]],
-                           entrance_coords, exit_coords) -> list[dict | None]:
+                           entrance_coords, exit_coords, *, stats: dict | None = None) -> list[dict | None]:
+    counters = stats if stats is not None else {}
+    counters.update(here_calls=0, cached_pairs=0, cached_failures=0)
     names = [(interchanges[i]["name"], interchanges[j]["name"]) for i, j in pairs]
     try:
         quotes = await asyncio.to_thread(
@@ -40,13 +42,17 @@ async def get_highway_infos(interchanges: list[dict], pairs: list[tuple[int, int
         fields = ("toll_yen", "distance_km", "duration_min")
         info = {field: getattr(quote, field) if quote else None for field in fields}
         missing = {field for field, value in info.items() if value is None}
+        fallback = {}
         if missing:
             try:
                 async with semaphore:
                     fallback = await here_routes.get_route_info(
-                        entrance_coords[i], exit_coords[j], fields=missing
+                        entrance_coords[i], exit_coords[j], fields=missing, with_metadata=True
                     )
             except here_routes.HereApiError as exc:
+                counters["here_calls"] += exc.call_count
+                if exc.call_count == 0:
+                    counters["cached_failures"] += 1
                 if exc.reason in {"no_route", "no_sections", "missing_toll_data", "missing_summary_field"}:
                     logger.warning(
                         "Skipping highway pair entry=%s exit=%s requested=%s reason=%s status=%s field=%s",
@@ -60,9 +66,12 @@ async def get_highway_infos(interchanges: list[dict], pairs: list[tuple[int, int
                     exc.status if exc.status is not None else "-", exc.field or "-",
                 )
                 raise
+            counters["here_calls"] += fallback.get("_here_call_count", 1)
+            if "HERE_CACHE" in fallback.get("_sources", {}).values():
+                counters["cached_pairs"] += 1
             for field in missing:
                 info[field] = fallback[field]
-        sources = {field: "HERE" if field in missing else "DB" for field in fields}
+        sources = {field: fallback.get("_sources", {}).get(field, "HERE") if field in missing else "DB" for field in fields}
         logger.info(
             "Highway pricing entry=%s exit=%s toll_source=%s distance_source=%s duration_source=%s "
             "db_mode=%s via=%s reason=%s",
@@ -75,7 +84,7 @@ async def get_highway_infos(interchanges: list[dict], pairs: list[tuple[int, int
         if quote and quote.via_names and "toll_yen" not in missing:
             combined_note = "DBの区間料金を合算した金額です（経由: " + " → ".join(quote.via_names) + "）。"
             info["pricing_note"] = (info["pricing_note"] or "") + combined_note
-        info["here_call_count"] = int(bool(missing))
+        info["here_call_count"] = fallback.get("_here_call_count", 1) if missing else 0
         return info
 
     tasks = [asyncio.create_task(fetch(i, j, pair)) for (i, j), pair in zip(pairs, names)]
@@ -87,3 +96,5 @@ async def get_highway_infos(interchanges: list[dict], pairs: list[tuple[int, int
             if not task.done():
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        logger.info("HERE cache summary: actual_calls=%d cached_pairs=%d cached_failures=%d",
+                    counters["here_calls"], counters["cached_pairs"], counters["cached_failures"])

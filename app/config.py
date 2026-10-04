@@ -14,6 +14,10 @@ class Settings(BaseSettings):
 
     google_maps_api_key: str = ""
     here_api_key: str = ""
+    here_cache_enabled: bool = True
+    here_cache_db_path: str = "data/here_route_cache.db"
+    here_cache_ttl_seconds: int = Field(default=3600, gt=0)
+    here_cache_negative_ttl_seconds: int = Field(default=300, ge=0)
     abr_geocoder_url: str = "http://127.0.0.1:3000"
     nominatim_url: str = "http://127.0.0.1:8090"
     geocoding_local_timeout_seconds: float = Field(default=3.0, gt=0, le=10)

@@ -133,10 +133,11 @@ class RouteService:
             # 5. 料金・距離はローカルDB優先、時間はHERE。DB欠損時はHEREへ戻す。
             pairs = list(combinations(range(n), 2))
             logger.info("高速区間の料金・距離・時間を取得中…(%d件)", len(pairs))
+            here_stats = {}
             here_results = await highway_pricing.get_highway_infos(
-                interchanges_for_patterns, pairs, entrance_coords, exit_coords
+                interchanges_for_patterns, pairs, entrance_coords, exit_coords, stats=here_stats
             )
-            here_call_count = sum(info["here_call_count"] if info is not None else 1 for info in here_results)
+            here_call_count = here_stats.get("here_calls", sum(info["here_call_count"] if info is not None else 1 for info in here_results))
             skipped_pairs = sum(info is None for info in here_results)
             logger.info("高速区間の取得結果: 成功=%d件、取得不可で除外=%d件", len(pairs) - skipped_pairs, skipped_pairs)
             if pairs and skipped_pairs == len(pairs):
