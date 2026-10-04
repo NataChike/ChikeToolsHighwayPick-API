@@ -20,6 +20,7 @@ class TollQuote:
     normal_fare: bool = False
     via_names: tuple[str, ...] = ()
     duration_min: float | None = None
+    sources: tuple = ("DB", "DB", "DB")
 
 
 @dataclass(frozen=True)
@@ -65,35 +66,47 @@ def _consistent(values):
 def _quote(rows, fare, allow_normal_fallback, time_unit) -> LookupResult:
     dated = []
     for row in rows:
+        # A HERE-only row must not outrank dated original source observations.
+        has_original = any(row.get(k) is not None for k in ("normal_toll", "etc_toll", "distance")) or row.get("time") not in (None, 0)
+        if not has_original:
+            continue
         try:
             date = datetime.strptime(row["search_date"].replace("/", "-"), "%Y-%m-%d").date()
         except (ValueError, TypeError, AttributeError):
-            return LookupResult(None, "invalid_date")
-        dated.append((date, row))
-    latest = max(date for date, _ in dated)
-    tolls, distances, durations = [], [], []
-    for date, row in dated:
-        if date != latest:
             continue
-        toll = row[fare]
-        normal_fare = fare == "normal_toll"
-        if toll is None and fare == "etc_toll" and allow_normal_fallback:
-            toll = row["normal_toll"]
-            normal_fare = True
-        amount = _number(toll, integer=True)
-        tolls.append((amount, normal_fare) if amount is not None else None)
-        distances.append(_number(row["distance"], positive=True))
-        duration = _number(row.get("time"), positive=True)
-        durations.append(duration / 60 if duration is not None and time_unit == "seconds" else duration)
-    toll = _consistent(tolls)
-    distance = _consistent(distances)
-    duration = _consistent(durations)
-    if toll is None and distance is None and duration is None:
+        dated.append((date, row))
+    latest = max((date for date, _ in dated), default=None)
+    selected = [row for date, row in dated if date == latest]
+    toll = _consistent([_number(row[fare], integer=True) for row in selected])
+    distance = _consistent([_number(row["distance"], positive=True) for row in selected])
+    duration = _consistent([_number(row.get("time"), positive=True) for row in selected])
+    if duration is not None and time_unit == "seconds":
+        duration /= 60
+    values = [toll, distance, duration]
+    sources = ["DB" if value is not None else None for value in values]
+    for index, column in enumerate(("here_etc_toll", "here_distance", "here_time")):
+        if values[index] is not None or (index == 0 and fare != "etc_toll"):
+            continue
+        observed = []
+        for row in rows:
+            value = _number(row.get(column), integer=index == 0)
+            stamp = row.get("here_search_date")
+            if value is not None and isinstance(stamp, str):
+                try:
+                    timestamp = datetime.fromisoformat(stamp.replace("/", "-"))
+                except ValueError:
+                    continue
+                observed.append((timestamp, value))
+        if observed:
+            last = max(stamp for stamp, _ in observed)
+            values[index] = _consistent([value for stamp, value in observed if stamp == last])
+            if values[index] is not None:
+                sources[index] = "HERE_DB"
+    if all(value is None for value in values):
         return LookupResult(None, "invalid_or_conflicting_values")
-    quote = TollQuote(toll[0] if toll else None, distance, toll[1] if toll else False,
-                      duration_min=duration)
-    complete = all(value is not None for value in (quote.toll_yen, distance, duration))
-    return LookupResult(quote, "matched" if complete else "partial_match")
+    quote = TollQuote(values[0], values[1], fare == "normal_toll", duration_min=values[2],
+                      sources=tuple(sources))
+    return LookupResult(quote, "matched" if all(v is not None for v in values) else "partial_match")
 
 
 def registered_names(db_path: Path, names: list[str], *,
@@ -138,6 +151,9 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
         # mode=ro prevents creating a new empty DB when deployment paths are wrong.
         with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as conn:
             conn.row_factory = sqlite3.Row
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(toll_rates)")}
+            here_select = ", ".join(name if name in columns else f"NULL AS {name}" for name in
+                                    ("here_etc_toll", "here_distance", "here_time", "here_search_date"))
             # Load only the route corridor, or the legacy two-segment endpoints.
             aliases = defaultdict(set)
             endpoint_rows = conn.execute(
@@ -177,7 +193,7 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
                         batch = corridor_names[offset:offset + 400]
                         selected = conn.execute(
                             "SELECT from_ic_jct_name, to_ic_jct_name, normal_toll, etc_toll, "
-                            "distance, time, search_date FROM toll_rates WHERE vehicle_type = ? "
+                            f"distance, time, search_date, {here_select} FROM toll_rates WHERE vehicle_type = ? "
                             f"AND from_ic_jct_name IN ({','.join('?' for _ in batch)})",
                             [vehicle_type, *batch],
                         )
@@ -191,7 +207,7 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
             else:
                 rows = conn.execute(
                     "SELECT from_ic_jct_name, to_ic_jct_name, normal_toll, etc_toll, "
-                    "distance, time, search_date FROM toll_rates WHERE vehicle_type = ? AND ("
+                    f"distance, time, search_date, {here_select} FROM toll_rates WHERE vehicle_type = ? AND ("
                     + " OR ".join(conditions) + ")",
                     params,
                 )
@@ -235,6 +251,7 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
     def rank(quote):
         # Prefer known fares, then more DB fields, then fewer tariff segments.
         return (quote.toll_yen is None,
+                sum(source == "HERE_DB" for source in quote.sources),
                 sum(v is None for v in (quote.toll_yen, quote.distance_km, quote.duration_min)),
                 len(quote.via_names),
                 quote.distance_km if quote.distance_km is not None else math.inf,
@@ -280,6 +297,8 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
                         previous.normal_fare or edge.normal_fare,
                         previous.via_names + ((middle_name,) if middle_index != start_index else ()),
                         summed(previous.duration_min, edge.duration_min),
+                        sources=tuple("HERE_DB" if "HERE_DB" in (previous.sources[i], edge.sources[i]) else "DB"
+                                      for i in range(3)),
                     )
                     mask = sum(1 << i for i, v in enumerate(
                         (quote.toll_yen, quote.distance_km, quote.duration_min)) if v is not None)
@@ -294,7 +313,9 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
     for pair in pairs:
         result = direct(pair)
         # A conflicting or invalid direct record is not silently bypassed.
-        if result.reason == "not_found" and route_names is not None:
+        needs_segments = result.reason == "not_found" or (result.quote is not None and any(
+            source != "DB" for source in result.quote.sources))
+        if needs_segments and route_names is not None:
             start = route_position(pair[0])
             end = route_position(pair[1])
             if start is not None and end is not None and start < end:
@@ -302,6 +323,21 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
                 if candidates:
                     quote = min(candidates, key=rank)
                     if quote.via_names:
+                        if result.quote is not None:
+                            direct_quote = result.quote
+                            fields = ("toll_yen", "distance_km", "duration_min")
+                            use_segment = [getattr(quote, field) is not None and (
+                                getattr(direct_quote, field) is None or
+                                (direct_quote.sources[i] != "DB" and quote.sources[i] == "DB"))
+                                for i, field in enumerate(fields)]
+                            values = [getattr(quote if use_segment[i] else direct_quote, field)
+                                      for i, field in enumerate(fields)]
+                            quote = TollQuote(values[0], values[1],
+                                quote.normal_fare if use_segment[0] else direct_quote.normal_fare,
+                                quote.via_names if any(use_segment) else direct_quote.via_names,
+                                values[2], sources=tuple(
+                                    quote.sources[i] if use_segment[i] else direct_quote.sources[i]
+                                    for i in range(3)))
                         result = LookupResult(quote, "aggregated_route_segments")
         elif result.reason == "not_found":
             start, end = _key(pair[0]), _key(pair[1])
@@ -324,6 +360,7 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
                     candidates.append(TollQuote(
                         toll, distance, (first.normal_fare or second.normal_fare) if toll is not None else False,
                         (name,), duration,
+                        sources=tuple("HERE_DB" if "HERE_DB" in (first.sources[i], second.sources[i]) else "DB" for i in range(3)),
                     ))
             if candidates:
                 # Prefer the shortest recorded distance, then fare and name for ties.

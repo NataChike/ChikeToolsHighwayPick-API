@@ -4,7 +4,7 @@ import logging
 from pathlib import Path
 
 from app.config import settings
-from app.services import here_routes, toll_rates
+from app.services import here_routes, toll_rates, toll_store
 
 logger = logging.getLogger("highway_route")
 BACKEND_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -14,7 +14,8 @@ NORMAL_NOTE = "ETC料金のデータが無いため通常料金を表示して�
 async def get_highway_infos(interchanges: list[dict], pairs: list[tuple[int, int]],
                            entrance_coords, exit_coords, *, stats: dict | None = None) -> list[dict | None]:
     counters = stats if stats is not None else {}
-    counters.update(here_calls=0, cached_pairs=0, cached_failures=0)
+    counters.update(here_calls=0, here_db_pairs=0, saved_pairs=0)
+    pending_updates = []
     names = [(interchanges[i]["name"], interchanges[j]["name"]) for i, j in pairs]
     try:
         quotes = await asyncio.to_thread(
@@ -51,8 +52,6 @@ async def get_highway_infos(interchanges: list[dict], pairs: list[tuple[int, int
                     )
             except here_routes.HereApiError as exc:
                 counters["here_calls"] += exc.call_count
-                if exc.call_count == 0:
-                    counters["cached_failures"] += 1
                 if exc.reason in {"no_route", "no_sections", "missing_toll_data", "missing_summary_field"}:
                     logger.warning(
                         "Skipping highway pair entry=%s exit=%s requested=%s reason=%s status=%s field=%s",
@@ -67,11 +66,13 @@ async def get_highway_infos(interchanges: list[dict], pairs: list[tuple[int, int
                 )
                 raise
             counters["here_calls"] += fallback.get("_here_call_count", 1)
-            if "HERE_CACHE" in fallback.get("_sources", {}).values():
-                counters["cached_pairs"] += 1
+            pending_updates.append((names_pair, {field: fallback[field] for field in missing}))
             for field in missing:
                 info[field] = fallback[field]
-        sources = {field: fallback.get("_sources", {}).get(field, "HERE") if field in missing else "DB" for field in fields}
+        sources = {field: fallback.get("_sources", {}).get(field, "HERE") if field in missing
+                   else quote.sources[index] for index, field in enumerate(fields)}
+        if "HERE_DB" in sources.values():
+            counters["here_db_pairs"] += 1
         logger.info(
             "Highway pricing entry=%s exit=%s toll_source=%s distance_source=%s duration_source=%s "
             "db_mode=%s via=%s reason=%s",
@@ -105,5 +106,16 @@ async def get_highway_infos(interchanges: list[dict], pairs: list[tuple[int, int
             if not task.done():
                 task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        logger.info("HERE cache summary: actual_calls=%d cached_pairs=%d cached_failures=%d",
-                    counters["here_calls"], counters["cached_pairs"], counters["cached_failures"])
+        if pending_updates:
+            try:
+                counters["saved_pairs"] = await asyncio.to_thread(
+                    toll_store.save_many, BACKEND_ROOT / settings.toll_rates_db_path,
+                    pending_updates, vehicle_type=settings.toll_rates_vehicle_type,
+                )
+            except toll_rates.TollRatesError as exc:
+                logger.error("HERE DB save failed: %s", exc)
+                for info in results:
+                    if info is not None:
+                        info["pricing_note"] = (info["pricing_note"] or "") + "HERE取得結果をDBへ保存できませんでした。"
+        logger.info("HERE DB summary: actual_calls=%d stored_pairs=%d saved_pairs=%d",
+                    counters["here_calls"], counters["here_db_pairs"], counters["saved_pairs"])
