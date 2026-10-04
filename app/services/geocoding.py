@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import math
+import re
 import unicodedata
 from dataclasses import dataclass
 
@@ -11,6 +12,22 @@ from app.config import settings
 from app.services import google_routes
 
 logger = logging.getLogger("highway_route")
+
+_DIGITS = r"[0-9０-９]+"
+_CONNECTOR = r"(?:丁目|番地?の?|の|[-－‐‑‒–—−])"
+_ADDRESS_NUMBERS = re.compile(
+    rf"(?<![0-9０-９第]){_DIGITS}(?:[ \t]*{_CONNECTOR}[ \t]*{_DIGITS})+"
+    rf"(?:[ \t]*(?:番地?|号))?(?=$|\s)"
+    rf"|(?<![0-9０-９第]){_DIGITS}[ \t]*番地?(?=$|\s)"
+)
+
+
+def normalize_address(address: str) -> str:
+    """Normalize numeric address blocks, leaving town and facility names intact."""
+    def replace(match):
+        numbers = re.findall(_DIGITS, match.group())
+        return "-".join(unicodedata.normalize("NFKC", number) for number in numbers)
+    return _ADDRESS_NUMBERS.sub(replace, address.strip())
 
 
 class GeocodingError(RuntimeError):
@@ -109,9 +126,12 @@ async def _local_geocode(source: str, base_url: str, address: str):
 
 
 async def geocode(address: str) -> GeocodingResult:
-    address = address.strip()
+    original_address = address.strip()
+    address = normalize_address(original_address)
     if not address:
         raise GeocodingError("住所または施設名を入力してください。")
+    if address != original_address:
+        logger.info("Geocoding address notation normalized")
     for source, url in (("abr", settings.abr_geocoder_url),
                         ("nominatim", settings.nominatim_url)):
         try:
