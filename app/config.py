@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     toll_rates_allow_normal_fallback: bool = True
     toll_rates_time_unit: Literal["minutes", "seconds"] = "minutes"
     # HERE Routes APIへの同時リクエスト数の上限(IC間の組み合わせ数分リクエストするため)
-    here_toll_concurrency: int = 10
+    here_toll_concurrency: int = Field(default=10, gt=0)
     # 事前取得したIC/JCTデータ(JSON、Overpassベースの単一座標)のパス。
     # 本線上に正確に乗っている座標のため、ルート上の位置判定・並び順の決定に使う。
     junctions_data_path: str = "data/motorway_junctions_japan.json"

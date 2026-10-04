@@ -87,9 +87,18 @@ async def get_highway_infos(interchanges: list[dict], pairs: list[tuple[int, int
         info["here_call_count"] = fallback.get("_here_call_count", 1) if missing else 0
         return info
 
-    tasks = [asyncio.create_task(fetch(i, j, pair)) for (i, j), pair in zip(pairs, names)]
+    # Bound task creation as well as HTTP concurrency on long-distance routes.
+    jobs = iter(enumerate(zip(pairs, names)))
+    results = [None] * len(pairs)
+
+    async def worker():
+        for index, ((i, j), pair) in jobs:
+            results[index] = await fetch(i, j, pair)
+
+    tasks = [asyncio.create_task(worker()) for _ in range(min(len(pairs), settings.here_toll_concurrency))]
     try:
-        return await asyncio.gather(*tasks)
+        await asyncio.gather(*tasks)
+        return results
     finally:
         # A fatal error must not leave queued HERE calls running after the response.
         for task in tasks:

@@ -22,6 +22,7 @@ _cache = None
 _cache_attempted = False
 _locks = {}
 _startup_lock = asyncio.Lock()
+_cache_write_lock = asyncio.Lock()
 NEGATIVE_REASONS = frozenset({"no_route", "no_sections", "missing_toll_data", "missing_summary_field"})
 
 
@@ -42,7 +43,7 @@ async def initialize():
             try:
                 await asyncio.to_thread(cache.initialize)
             except (OSError, ValueError, sqlite3.Error) as exc:
-                logger.warning("HERE cache unavailable: %s", type(exc).__name__)
+                logger.warning("HERE cache unavailable: %s: %s", type(exc).__name__, exc)
             else:
                 _cache = cache
 
@@ -62,7 +63,7 @@ async def _cache_get(key):
     try:
         return await asyncio.to_thread(_cache.get, key)
     except (OSError, ValueError, TypeError, sqlite3.Error) as exc:
-        logger.warning("HERE cache read skipped: %s", type(exc).__name__)
+        logger.warning("HERE cache read skipped: %s: %s", type(exc).__name__, exc)
         return {}
 
 
@@ -70,9 +71,10 @@ async def _cache_put(key, values, ttl):
     if not settings.here_cache_enabled or _cache is None:
         return
     try:
-        await asyncio.to_thread(_cache.put, key, values, ttl)
+        async with _cache_write_lock:
+            await asyncio.to_thread(_cache.put, key, values, ttl)
     except (OSError, ValueError, TypeError, sqlite3.Error) as exc:
-        logger.warning("HERE cache write skipped: %s", type(exc).__name__)
+        logger.warning("HERE cache write skipped: %s: %s", type(exc).__name__, exc)
 
 
 @asynccontextmanager
