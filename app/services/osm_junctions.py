@@ -42,6 +42,7 @@ from pathlib import Path
 
 from app.config import settings
 from app.services.polyline_utils import decode_polyline
+from app.services.osrm_access import catalogue_junctions
 
 EARTH_RADIUS_M = 6371000.0
 BACKEND_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -105,6 +106,11 @@ def _load_junctions() -> list[dict]:
     ルート上の位置判定用データ(本線上の単一座標)を読み込む。
     プロセス起動後1回だけ読み込み、メモリにキャッシュする。
     """
+    # Generated country-wide catalogue carries anchors from the same PBF as the
+    # road/ramp boundaries, avoiding a mandatory separate Overpass download.
+    generated = catalogue_junctions()
+    if generated:
+        return [j for j in generated if j.get("type") in {"IC", "JCT"}]
     path = BACKEND_ROOT / settings.junctions_data_path
     if not path.exists():
         raise JunctionsDataNotFoundError(
@@ -182,10 +188,11 @@ def _extract_interchanges_along_route(encoded_polyline: str) -> list[dict]:
     for i in range(1, len(points)):
         cumulative.append(cumulative[-1] + _haversine_m(points[i - 1], points[i]))
 
-    matched: dict[str, dict] = {}
+    matched: dict[tuple, dict] = {}
     for j in junctions:
         jp = (j["lat"], j["lng"])
         name = j["name"]
+        identity = (name, j.get("location_id", "legacy"))
 
         best_dist = float("inf")
         best_progress = 0.0
@@ -197,12 +204,14 @@ def _extract_interchanges_along_route(encoded_polyline: str) -> list[dict]:
 
         if best_dist <= settings.junction_match_radius_m:
             # 同名ICが複数マッチした場合はルート進行順が早い方を採用
-            if name not in matched or best_progress < matched[name]["progress"]:
+            if identity not in matched or best_progress < matched[identity]["progress"]:
                 here = here_coords.get(name)
                 entrance = here["entrance"] if here else {"lat": j["lat"], "lng": j["lng"]}
                 exit_ = here["exit"] if here else {"lat": j["lat"], "lng": j["lng"]}
-                matched[name] = {
+                matched[identity] = {
                     "name": name,
+                    "anchor_lat": j["lat"],
+                    "anchor_lng": j["lng"],
                     "entrance_lat": entrance["lat"],
                     "entrance_lng": entrance["lng"],
                     "exit_lat": exit_["lat"],
@@ -216,6 +225,8 @@ def _extract_interchanges_along_route(encoded_polyline: str) -> list[dict]:
     return [
         {
             "name": v["name"],
+            "anchor_lat": v["anchor_lat"],
+            "anchor_lng": v["anchor_lng"],
             "entrance_lat": v["entrance_lat"],
             "entrance_lng": v["entrance_lng"],
             "exit_lat": v["exit_lat"],

@@ -1,8 +1,8 @@
 """
 環境変数から設定を読み込む。
 GOOGLE_MAPS_API_KEY: Geocoding API・Routes APIを有効化したGoogle CloudプロジェクトのAPIキー。
-HERE_API_KEY: HERE Developer Portal (https://developer.here.com/) で発行したAPIキー
-            (通行料金の取得に使用)。
+OSRM_SURFACE_URL / OSRM_HIGHWAY_URL: 異なるプロファイルの自前OSRM。
+HERE_API_KEYは旧設定との互換用。本実装の経路計算では使用しない。
 """
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
@@ -16,6 +16,30 @@ class Settings(BaseSettings):
     here_api_key: str = ""
     abr_geocoder_url: str = "http://127.0.0.1:3000"
     nominatim_url: str = "http://127.0.0.1:8090"
+    # These are distinct self-hosted graphs, built with surface.lua / highway.lua.
+    osrm_surface_url: str = "http://127.0.0.1:5000"
+    osrm_highway_url: str = "http://127.0.0.1:5001"
+    osrm_timeout_seconds: float = Field(default=180, gt=0, le=600)
+    osrm_concurrency: int = Field(default=1, ge=1, le=8)
+    osrm_max_pending_requests: int = Field(default=2, ge=1, le=32)
+    osrm_queue_timeout_seconds: float = Field(default=5, gt=0, le=60)
+    osrm_calculation_timeout_seconds: float = Field(default=300, gt=0, le=1800)
+    osrm_access_points_path: str = "data/osrm_access_points.json"
+    osrm_access_match_radius_m: float = Field(default=3000, gt=0, le=20000)
+    osrm_endpoint_radius_m: float = Field(default=2, gt=0, le=50)
+    osrm_station_radius_m: float = Field(default=200, gt=0, le=1000)
+    osrm_connection_gap_m: float = Field(default=3, gt=0, le=50)
+    osrm_corridor_radius_m: float = Field(default=1500, gt=0, le=10000)
+    # No fallback to a single HERE/OSM IC centroid: it may be on the wrong road.
+    osrm_max_endpoint_combinations: int = Field(default=256, ge=1, le=4096)
+    osrm_table_enabled: bool = True
+    osrm_table_batch_size: int = Field(default=24, ge=1, le=40)
+    osrm_runtime_db_path: str = "data/osrm_runtime.sqlite3"
+    # Change whenever either graph/profile/OSRM version changes. Empty disables cache.
+    osrm_data_version: str = ""
+    osrm_cache_ttl_seconds: int = Field(default=604800, ge=1, le=2592000)
+    osrm_cache_max_bytes: int = Field(default=67108864, ge=1048576, le=536870912)
+    osrm_cache_max_entries: int = Field(default=2000, ge=1, le=100000)
     geocoding_local_timeout_seconds: float = Field(default=3.0, gt=0, le=10)
     abr_min_score: float = Field(default=1.0, ge=0, le=1)
     toll_rates_db_path: str = "data/tolls.db"

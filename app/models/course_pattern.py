@@ -19,3 +19,5 @@ class CoursePattern(BaseModel):
     total_duration_min: float
     total_toll_yen: int
     pricing_note: str | None = None
+    entry_access_id: str | None = None
+    exit_access_id: str | None = None
