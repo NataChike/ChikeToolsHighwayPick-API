@@ -5,7 +5,7 @@ import unicodedata
 from collections import defaultdict
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 
@@ -63,64 +63,68 @@ def _consistent(values):
     return unique.pop() if len(unique) == 1 and None not in unique else None
 
 
-def _quote(rows, fare, allow_normal_fallback, time_unit) -> LookupResult:
+def _vehicle_type(value: str) -> str:
+    # Accept the previous deployment's normal setting during migration.
+    return "普通車" if value == "normal" else value
+
+
+def _prepare_source(conn, route_no: int):
+    if isinstance(route_no, bool) or not isinstance(route_no, int) or route_no < 1:
+        raise TollRatesError("料金候補番号は1以上の整数で指定してください。")
+    required = {"from_name", "to_name", "vehicle_type", "route_no", "normal_toll",
+                "etc_toll", "distance_km", "normal_minutes", "searched_at"}
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(tolls)")}
+    if not required <= columns:
+        raise TollRatesError("tollsテーブルの必須列が不足しています: " +
+                             ", ".join(sorted(required - columns)))
+    # This connection-local view never modifies the read-only source database.
+    conn.execute(f"CREATE TEMP VIEW selected_tolls AS SELECT * FROM tolls WHERE route_no={route_no}")
+
+
+def _quote(rows, fare, allow_normal_fallback) -> LookupResult:
     dated = []
     for row in rows:
-        # A HERE-only row must not outrank dated original source observations.
-        has_original = any(row.get(k) is not None for k in ("normal_toll", "etc_toll", "distance")) or row.get("time") not in (None, 0)
-        if not has_original:
-            continue
         try:
-            date = datetime.strptime(row["search_date"].replace("/", "-"), "%Y-%m-%d").date()
+            stamp = datetime.fromisoformat(row["searched_at"].replace("/", "-"))
+            if stamp.tzinfo is not None:
+                stamp = stamp.astimezone(timezone.utc).replace(tzinfo=None)
         except (ValueError, TypeError, AttributeError):
             continue
-        dated.append((date, row))
-    latest = max((date for date, _ in dated), default=None)
-    selected = [row for date, row in dated if date == latest]
+        dated.append((stamp, row))
+    latest = max((stamp for stamp, _ in dated), default=None)
+    selected = [row for stamp, row in dated if stamp == latest]
     toll = _consistent([_number(row[fare], integer=True) for row in selected])
-    distance = _consistent([_number(row["distance"], positive=True) for row in selected])
-    duration = _consistent([_number(row.get("time"), positive=True) for row in selected])
-    if duration is not None and time_unit == "seconds":
-        duration /= 60
-    values = [toll, distance, duration]
-    sources = ["DB" if value is not None else None for value in values]
-    for index, column in enumerate(("here_etc_toll", "here_distance", "here_time")):
-        if values[index] is not None or (index == 0 and fare != "etc_toll"):
-            continue
-        observed = []
-        for row in rows:
-            value = _number(row.get(column), integer=index == 0)
-            stamp = row.get("here_search_date")
-            if value is not None and isinstance(stamp, str):
-                try:
-                    timestamp = datetime.fromisoformat(stamp.replace("/", "-"))
-                except ValueError:
-                    continue
-                observed.append((timestamp, value))
-        if observed:
-            last = max(stamp for stamp, _ in observed)
-            values[index] = _consistent([value for stamp, value in observed if stamp == last])
-            if values[index] is not None:
-                sources[index] = "HERE_DB"
+    distance = _consistent([_number(row["distance_km"], positive=True) for row in selected])
+    duration = _consistent([_number(row["normal_minutes"], positive=True) for row in selected])
+    normal_fare = fare == "normal_toll"
+    if toll is None and fare == "etc_toll" and allow_normal_fallback:
+        # A conflicting ETC fare is not permission to substitute a different fare.
+        if selected and all(row["etc_toll"] is None for row in selected):
+            normal = _consistent([_number(row["normal_toll"], integer=True) for row in selected])
+            if normal is not None:
+                toll, normal_fare = normal, True
+    values = (toll, distance, duration)
     if all(value is None for value in values):
         return LookupResult(None, "invalid_or_conflicting_values")
-    quote = TollQuote(values[0], values[1], fare == "normal_toll", duration_min=values[2],
-                      sources=tuple(sources))
+    quote = TollQuote(toll, distance, normal_fare, duration_min=duration,
+                      sources=tuple("DB" if value is not None else None for value in values))
     return LookupResult(quote, "matched" if all(v is not None for v in values) else "partial_match")
 
 
 def registered_names(db_path: Path, names: list[str], *,
-                     vehicle_type: str = "normal") -> set[str]:
+                     vehicle_type: str = "普通車", route_no: int = 1) -> set[str]:
     """Return requested names found at either endpoint for the selected vehicle."""
     if not names:
         return set()
+    vehicle_type = _vehicle_type(vehicle_type)
     requested_keys = {_key(name) for name in names}
     found_keys = set()
     try:
         with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as conn:
+            _prepare_source(conn, route_no)
             rows = conn.execute(
-                "SELECT from_ic_jct_name FROM toll_rates WHERE vehicle_type = ? "
-                "UNION SELECT to_ic_jct_name FROM toll_rates WHERE vehicle_type = ?",
+                "SELECT from_name FROM selected_tolls WHERE vehicle_type = ? "
+                "UNION SELECT to_name FROM selected_tolls WHERE vehicle_type = ?",
                 (vehicle_type, vehicle_type),
             )
             for (name,) in rows:
@@ -132,16 +136,15 @@ def registered_names(db_path: Path, names: list[str], *,
 
 
 def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
-                vehicle_type: str = "normal", fare: str = "etc_toll",
+                vehicle_type: str = "普通車", fare: str = "etc_toll",
                 allow_normal_fallback: bool = False,
-                time_unit: str = "minutes",
+                route_no: int = 1,
                 route_names: list[str] | None = None) -> dict[tuple[str, str], LookupResult]:
     if fare not in {"etc_toll", "normal_toll"}:
         raise TollRatesError("料金区分の設定が不正です。")
-    if time_unit not in {"minutes", "seconds"}:
-        raise TollRatesError("所要時間の単位設定が不正です。")
     if not pairs:
         return {}
+    vehicle_type = _vehicle_type(vehicle_type)
     grouped = defaultdict(list)
     node_names = defaultdict(set)
     outgoing = defaultdict(set)
@@ -151,14 +154,12 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
         # mode=ro prevents creating a new empty DB when deployment paths are wrong.
         with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as conn:
             conn.row_factory = sqlite3.Row
-            columns = {row[1] for row in conn.execute("PRAGMA table_info(toll_rates)")}
-            here_select = ", ".join(name if name in columns else f"NULL AS {name}" for name in
-                                    ("here_etc_toll", "here_distance", "here_time", "here_search_date"))
+            _prepare_source(conn, route_no)
             # Load only the route corridor, or the legacy two-segment endpoints.
             aliases = defaultdict(set)
             endpoint_rows = conn.execute(
-                "SELECT from_ic_jct_name AS name FROM toll_rates WHERE vehicle_type = ? "
-                "UNION SELECT to_ic_jct_name AS name FROM toll_rates WHERE vehicle_type = ?",
+                "SELECT from_name AS name FROM selected_tolls WHERE vehicle_type = ? "
+                "UNION SELECT to_name AS name FROM selected_tolls WHERE vehicle_type = ?",
                 (vehicle_type, vehicle_type),
             )
             for endpoint in endpoint_rows:
@@ -175,12 +176,12 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
             conditions, params = [], [vehicle_type]
             if start_names:
                 conditions.append(
-                    f"from_ic_jct_name IN ({','.join('?' for _ in start_names)})"
+                    f"from_name IN ({','.join('?' for _ in start_names)})"
                 )
                 params.extend(start_names)
             if end_names:
                 conditions.append(
-                    f"to_ic_jct_name IN ({','.join('?' for _ in end_names)})"
+                    f"to_name IN ({','.join('?' for _ in end_names)})"
                 )
                 params.extend(end_names)
             if route_keys is not None:
@@ -192,13 +193,13 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
                     for offset in range(0, len(corridor_names), 400):
                         batch = corridor_names[offset:offset + 400]
                         selected = conn.execute(
-                            "SELECT from_ic_jct_name, to_ic_jct_name, normal_toll, etc_toll, "
-                            f"distance, time, search_date, {here_select} FROM toll_rates WHERE vehicle_type = ? "
-                            f"AND from_ic_jct_name IN ({','.join('?' for _ in batch)})",
+                            "SELECT from_name, to_name, normal_toll, etc_toll, "
+                            "distance_km, normal_minutes, searched_at FROM selected_tolls WHERE vehicle_type = ? "
+                            f"AND from_name IN ({','.join('?' for _ in batch)})",
                             [vehicle_type, *batch],
                         )
                         for row in selected:
-                            if isinstance(row["to_ic_jct_name"], str) and _key(row["to_ic_jct_name"]) in corridor_keys:
+                            if isinstance(row["to_name"], str) and _key(row["to_name"]) in corridor_keys:
                                 yield row
 
                 rows = corridor_rows()
@@ -206,13 +207,13 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
                 rows = ()
             else:
                 rows = conn.execute(
-                    "SELECT from_ic_jct_name, to_ic_jct_name, normal_toll, etc_toll, "
-                    f"distance, time, search_date, {here_select} FROM toll_rates WHERE vehicle_type = ? AND ("
+                    "SELECT from_name, to_name, normal_toll, etc_toll, "
+                    "distance_km, normal_minutes, searched_at FROM selected_tolls WHERE vehicle_type = ? AND ("
                     + " OR ".join(conditions) + ")",
                     params,
                 )
             for row in rows:
-                a, b = row["from_ic_jct_name"], row["to_ic_jct_name"]
+                a, b = row["from_name"], row["to_name"]
                 if not isinstance(a, str) or not isinstance(b, str) or not a or not b:
                     continue
                 key = (_key(a), _key(b))
@@ -231,17 +232,17 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
             return cache[pair]
         rows = grouped.get((_key(pair[0]), _key(pair[1])), [])
         exact = [row for row in rows if
-                 (_name(row["from_ic_jct_name"]), _name(row["to_ic_jct_name"]))
+                 (_name(row["from_name"]), _name(row["to_name"]))
                  == (_name(pair[0]), _name(pair[1]))]
         if exact:
             rows = exact
-        raw_pairs = {(_alias_name(row["from_ic_jct_name"]), _alias_name(row["to_ic_jct_name"])) for row in rows}
+        raw_pairs = {(_alias_name(row["from_name"]), _alias_name(row["to_name"])) for row in rows}
         if not rows:
             result = LookupResult(None, "not_found")
         elif len(raw_pairs) != 1:
             result = LookupResult(None, "ambiguous_names")
         else:
-            result = _quote(rows, fare, allow_normal_fallback, time_unit)
+            result = _quote(rows, fare, allow_normal_fallback)
         cache[pair] = result
         return result
 
@@ -251,7 +252,6 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
     def rank(quote):
         # Prefer known fares, then more DB fields, then fewer tariff segments.
         return (quote.toll_yen is None,
-                sum(source == "HERE_DB" for source in quote.sources),
                 sum(v is None for v in (quote.toll_yen, quote.distance_km, quote.duration_min)),
                 len(quote.via_names),
                 quote.distance_km if quote.distance_km is not None else math.inf,
@@ -297,7 +297,7 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
                         previous.normal_fare or edge.normal_fare,
                         previous.via_names + ((middle_name,) if middle_index != start_index else ()),
                         summed(previous.duration_min, edge.duration_min),
-                        sources=tuple("HERE_DB" if "HERE_DB" in (previous.sources[i], edge.sources[i]) else "DB"
+                        sources=tuple("DB" if previous.sources[i] == edge.sources[i] == "DB" else None
                                       for i in range(3)),
                     )
                     mask = sum(1 << i for i, v in enumerate(
@@ -360,7 +360,7 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
                     candidates.append(TollQuote(
                         toll, distance, (first.normal_fare or second.normal_fare) if toll is not None else False,
                         (name,), duration,
-                        sources=tuple("HERE_DB" if "HERE_DB" in (first.sources[i], second.sources[i]) else "DB" for i in range(3)),
+                        sources=tuple("DB" if first.sources[i] == second.sources[i] == "DB" else None for i in range(3)),
                     ))
             if candidates:
                 # Prefer the shortest recorded distance, then fare and name for ties.

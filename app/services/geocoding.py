@@ -1,4 +1,4 @@
-"""Conservative ABR -> self-hosted Nominatim -> Google geocoding."""
+"""ABR-only address geocoding; never fall back to another provider."""
 import asyncio
 import logging
 import math
@@ -9,7 +9,6 @@ from dataclasses import dataclass
 import httpx
 
 from app.config import settings
-from app.services import google_routes
 
 logger = logging.getLogger("highway_route")
 
@@ -78,56 +77,16 @@ def _abr_result(data) -> tuple[float, float] | None:
     return _coordinates(lat, lng)
 
 
-def _normalized(value: str) -> str:
-    return "".join(unicodedata.normalize("NFKC", value).casefold().split())
-
-
-def _nominatim_result(data, address: str) -> tuple[float, float] | None:
-    if not isinstance(data, list):
-        return None
-    matches = []
-    for item in data:
-        try:
-            category = item.get("category", item.get("class"))
-            # importance is popularity, not a confidence score. Require a
-            # named POI, an exact name match and a unique acceptable candidate.
-            if category not in {"amenity", "shop", "tourism", "leisure", "office",
-                                "building", "railway", "aeroway"}:
-                continue
-            if category == "railway" and item.get("type") not in {"station", "halt"}:
-                continue
-            if category == "aeroway" and item.get("type") != "aerodrome":
-                continue
-            if item.get("address", {}).get("country_code") != "jp":
-                continue
-            names = [item.get("name", "")]
-            names.extend(item.get("namedetails", {}).get(key, "")
-                         for key in ("name", "name:ja", "official_name", "short_name"))
-            if not any(isinstance(name, str) and _normalized(name) == _normalized(address)
-                       for name in names):
-                continue
-            matches.append(_coordinates(item["lat"], item["lon"]))
-        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
-            continue
-    return matches[0] if len(matches) == 1 else None
-
-
-async def _local_geocode(source: str, base_url: str, address: str):
-    if not base_url.strip():
-        return None
-    if source == "abr":
-        path, params = "/geocode", {"address": address, "limit": 1}
-    else:
-        path, params = "/search", {
-            "q": address, "format": "jsonv2", "limit": 5,
-            "countrycodes": "jp", "addressdetails": 1, "namedetails": 1,
-        }
-    async with httpx.AsyncClient(timeout=settings.geocoding_local_timeout_seconds) as client:
-        response = await client.get(base_url.rstrip("/") + path, params=params,
+async def _abr_geocode(address: str):
+    if not settings.abr_geocoder_url.strip():
+        raise GeocodingError("ABRの接続URLが未設定です。")
+    async with httpx.AsyncClient(timeout=settings.geocoding_local_timeout_seconds,
+                                 follow_redirects=False, trust_env=False) as client:
+        response = await client.get(settings.abr_geocoder_url.rstrip("/") + "/geocode",
+                                    params={"address": address, "limit": 1},
                                     headers={"User-Agent": "ChikeToolsHighwayPickAPI/1.0"})
         response.raise_for_status()
-        data = response.json()
-    return _abr_result(data) if source == "abr" else _nominatim_result(data, address)
+        return _abr_result(response.json())
 
 
 async def geocode(address: str) -> GeocodingResult:
@@ -137,25 +96,15 @@ async def geocode(address: str) -> GeocodingResult:
         raise GeocodingError("住所または施設名を入力してください。")
     if address != original_address:
         logger.info("Geocoding address notation normalized")
-    for source, url in (("abr", settings.abr_geocoder_url),
-                        ("nominatim", settings.nominatim_url)):
-        try:
-            coordinates = await asyncio.wait_for(
-                _local_geocode(source, url, address),
-                timeout=settings.geocoding_local_timeout_seconds,
-            )
-            if coordinates is not None:
-                logger.info("Geocoding source=%s", source)
-                return GeocodingResult(coordinates, source)
-            logger.info("Geocoding source=%s: no reliable match", source)
-        except (httpx.HTTPError, asyncio.TimeoutError, ValueError, TypeError,
-                KeyError, AttributeError, OverflowError) as exc:
-            # Do not log request URLs: they can contain addresses or API keys.
-            logger.warning("Geocoding source=%s: %s; falling back", source, type(exc).__name__)
     try:
-        coordinates = _coordinates(*(await google_routes.geocode(address)))
-    except (google_routes.GoogleRoutesError, httpx.HTTPError, ValueError,
-            TypeError, KeyError, IndexError, AttributeError, OverflowError):
-        raise GeocodingError("住所を特定できませんでした。入力内容を確認し、再度お試しください。") from None
-    logger.info("Geocoding source=google")
-    return GeocodingResult(coordinates, "google")
+        coordinates = await asyncio.wait_for(
+            _abr_geocode(address), timeout=settings.geocoding_local_timeout_seconds)
+    except (httpx.HTTPError, asyncio.TimeoutError, ValueError, TypeError,
+            KeyError, AttributeError, OverflowError) as exc:
+        logger.warning("Geocoding source=abr: %s", type(exc).__name__)
+        raise GeocodingError("ABRで住所を検索できません。接続先と稼働状況を確認してください。") from None
+    if coordinates is None:
+        raise GeocodingError("ABRで住所を十分な精度で特定できませんでした。"
+                            "施設名ではなく番地を含む住所、または緯度経度を指定してください。")
+    logger.info("Geocoding source=abr")
+    return GeocodingResult(coordinates, "abr")

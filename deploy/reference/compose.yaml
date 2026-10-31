@@ -1,0 +1,17 @@
+name: highway-pick-reference
+services:
+  reference:
+    image: ghcr.io/project-osrm/osrm-backend:26.10.0-debian
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5002:5000"
+    volumes:
+      - ../osrm-japan/data/reference:/data:ro
+    command:
+      - osrm-routed
+      - --algorithm
+      - mld
+      - --threads
+      - "1"
+      - --mmap=true
+      - /data/japan.osrm
