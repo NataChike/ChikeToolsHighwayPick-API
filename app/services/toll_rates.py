@@ -45,11 +45,7 @@ def _alias_name(value: str) -> str:
 
 
 def _key(value: str) -> str:
-    value = _alias_name(value)
-    for suffix in ("インターチェンジ", "ジャンクション", "jct", "ic"):
-        if value.endswith(suffix):
-            return value[:-len(suffix)]
-    return value
+    return ic_jct_names.tariff_key(value)
 
 
 def _number(value, *, integer=False, positive=False):

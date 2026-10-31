@@ -39,6 +39,46 @@ IC/JCT名の取得元はOSMなので、ABR/Nominatimの列は新しい名前解�
 
 OSRMの接続点や表示上の元の名前は変えず、料金照合の境界だけ正式名へ変換します。同じ別名の正規化結果が複数の正式名へ対応する場合は推測せず、未解決として扱います。
 
+## ローカルDBをPythonで更新する
+
+`deploy_osm_name_master_update.sh`はサーバー配備用です。APIの停止・コードコピー・再起動を担当し、DBのバックアップ・テーブル作成・旧版からの移行・失敗時の復元は、すべてPythonファイル `scripts/migrate_osm_name_master.py` に任せます。
+
+**ローカルDBだけを更新する場合、シェルの実行は不要です。** Python 3.10以降の標準ライブラリだけで実行できます。API用のvenv、依存パッケージ、`.env`、サービス起動は不要です。ただし、同梱の `app/services/ic_jct_names.py` を読み込むため、ZIPのフォルダー構成は保持してください。
+
+ZIPを展開した `osm-name-resolution-update` フォルダーで実行します。`--db`は更新したい実際のDBパスに置き換えてください。存在しないパスを指定しても空DBは新規作成しません。
+
+### Windows PowerShell
+
+```powershell
+# 検証のみ。元DBは変更しません。
+py scripts/migrate_osm_name_master.py --db "C:\work\highway_pick.db" --dry-run
+
+# 更新。元DBのバックアップを自動作成してから移行します。
+py scripts/migrate_osm_name_master.py --db "C:\work\highway_pick.db"
+```
+
+### WSL / Linux
+
+```bash
+python3 scripts/migrate_osm_name_master.py --db "$HOME/work/highway_pick.db" --dry-run
+python3 scripts/migrate_osm_name_master.py --db "$HOME/work/highway_pick.db"
+```
+
+- `--dry-run`は一時コピーで実際の移行を検証します。DBサイズ相当以上の一時ディスク空き容量が必要です。
+- 更新時はDBと同じフォルダーに `highway_pick.backup-日時-識別子.db` を保存し、結果の `backup` にパスを表示します。バックアップはSQLiteのbackup APIで作るため、WAL内の確定済みデータも含みます。
+- `--backup-to "保存先.db"`で保存先を変更できます。既存バックアップは上書きしません。検証や更新中に失敗した場合、スキーマ変更はロールバックします。
+- `tolls`の既存料金行は変更しません。作成済みの新テーブル・不足履歴は保持し、再実行しても重複しません。旧版の4列マスターがある場合は下記の移行を行います。
+- 更新対象DBを利用中のAPIやDB編集ツールは停止して実行してください。サーバー側では下記の配備シェルが対象APIを停止します。
+- **ローカルとサーバーは別DBなので、それぞれに同じPython移行を実行してください。** ローカルDBの更新だけではサーバーは変わりません。古いローカルDBで本番DBを上書きすると、本番だけの料金追加や不足履歴を失うため、配備ZIPにDBは含めません。
+
+手動で元に戻す場合もPythonを使えます。APIを停止し、バックアップの正確なパスを指定します。復元前のDBも別途自動バックアップします。
+
+```bash
+python3 scripts/migrate_osm_name_master.py \
+  --db "$HOME/work/highway_pick.db" \
+  --restore-from "$HOME/work/highway_pick.backup-実際の日時と識別子.db"
+```
+
 ## 反映手順
 
 このZIPは稼働中APIへの差分更新用です。料金DBを含まず、首都高CSV追加後のDBを保持します。地図の再構築・コンテナの再作成・依存関係の追加は不要です。
@@ -151,7 +191,7 @@ venv/bin/python -m scripts.ic_jct_master --refresh
 
 ## 検証
 
-既存機能を含む70件のテストが成功しました。UUID、重複防止、マスターへの仮登録禁止、解決・対象外・再開、名称不足と区間料金不足の区別、別名の料金取得とJCT合算、競合の拒否、旧版移行と履歴保持、同時検索を検証しています。
+既存機能を含む82件のテストが成功しました。UUID、重複防止、マスターへの仮登録禁止、解決・対象外・再開、名称不足と区間料金不足の区別、別名の料金取得とJCT合算、競合の拒否、旧版移行と履歴保持、同時検索を検証しています。
 
 実DBコピーでも不足記録→確認済み対応の登録→料金取得を確認し、tolls全行が変更されていないことを照合しました。配備は模擬サービス環境で、新規・旧版適用済みの両方について成功とコード/DB復元を確認しました。実機への反映は未実施です。
 
@@ -160,3 +200,5 @@ venv/bin/python -m scripts.ic_jct_master --refresh
 ```bash
 python3 -m unittest discover -s tests -p test_ic_jct_master.py -v
 ```
+
+Python移行についても、依存パッケージなしでのCLI実行、dry-run時の元DB不変、バックアップ・復元、WAL内データ、旧版移行、再実行時の履歴保持、失敗時のロールバックを検証しています。

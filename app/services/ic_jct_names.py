@@ -2,6 +2,7 @@
 from collections import defaultdict
 from datetime import datetime, timezone
 from uuid import uuid4
+import unicodedata
 
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS ic_jct_master (
@@ -21,6 +22,14 @@ CREATE TABLE IF NOT EXISTS not_found_ic_jct (
 );
 CREATE INDEX IF NOT EXISTS not_found_ic_jct_status_v2 ON not_found_ic_jct(status,last_seen);
 '''
+
+
+def tariff_key(value):
+    value="".join(unicodedata.normalize("NFKC",value).casefold().split())
+    if value=="川口jct(浦和本線)":value="川口jct"
+    for suffix in ("インターチェンジ","ジャンクション","jct","ic"):
+        if value.endswith(suffix):return value[:-len(suffix)]
+    return value
 
 
 class NameMasterError(RuntimeError):
