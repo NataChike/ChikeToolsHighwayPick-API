@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 """Spatially indexed corridor check against the OSRM reference geometry."""
+=======
+"""Spatially indexed corridor check against the Google candidate geometry."""
+>>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
 import math
 from collections import defaultdict
 

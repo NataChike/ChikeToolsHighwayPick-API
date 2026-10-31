@@ -63,6 +63,7 @@ def _consistent(values):
     return unique.pop() if len(unique) == 1 and None not in unique else None
 
 
+<<<<<<< HEAD
 def _vehicle_type(value: str) -> str:
     # Accept the previous deployment's normal setting during migration.
     return "普通車" if value == "normal" else value
@@ -82,6 +83,9 @@ def _prepare_source(conn, route_no: int):
 
 
 def _quote(rows, fare, allow_normal_fallback) -> LookupResult:
+=======
+def _quote(rows, fare, allow_normal_fallback, time_unit, include_cached_here=True) -> LookupResult:
+>>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
     dated = []
     for row in rows:
         try:
@@ -94,6 +98,7 @@ def _quote(rows, fare, allow_normal_fallback) -> LookupResult:
     latest = max((stamp for stamp, _ in dated), default=None)
     selected = [row for stamp, row in dated if stamp == latest]
     toll = _consistent([_number(row[fare], integer=True) for row in selected])
+<<<<<<< HEAD
     distance = _consistent([_number(row["distance_km"], positive=True) for row in selected])
     duration = _consistent([_number(row["normal_minutes"], positive=True) for row in selected])
     normal_fare = fare == "normal_toll"
@@ -108,6 +113,41 @@ def _quote(rows, fare, allow_normal_fallback) -> LookupResult:
         return LookupResult(None, "invalid_or_conflicting_values")
     quote = TollQuote(toll, distance, normal_fare, duration_min=duration,
                       sources=tuple("DB" if value is not None else None for value in values))
+=======
+    distance = _consistent([_number(row["distance"], positive=True) for row in selected])
+    duration = _consistent([_number(row.get("time"), positive=True) for row in selected])
+    if duration is not None and time_unit == "seconds":
+        duration /= 60
+    values = [toll, distance, duration]
+    sources = ["DB" if value is not None else None for value in values]
+    for index, column in enumerate(("here_etc_toll", "here_distance", "here_time") if include_cached_here else ()):
+        if values[index] is not None or (index == 0 and fare != "etc_toll"):
+            continue
+        observed = []
+        for row in rows:
+            value = _number(row.get(column), integer=index == 0)
+            stamp = row.get("here_search_date")
+            if value is not None and isinstance(stamp, str):
+                try:
+                    timestamp = datetime.fromisoformat(stamp.replace("/", "-"))
+                except ValueError:
+                    continue
+                observed.append((timestamp, value))
+        if observed:
+            last = max(stamp for stamp, _ in observed)
+            values[index] = _consistent([value for stamp, value in observed if stamp == last])
+            if values[index] is not None:
+                sources[index] = "HERE_DB"
+    normal_fare = fare == "normal_toll"
+    if values[0] is None and fare == "etc_toll" and allow_normal_fallback:
+        normal = _consistent([_number(row["normal_toll"], integer=True) for row in selected])
+        if normal is not None:
+            values[0], sources[0], normal_fare = normal, "DB", True
+    if all(value is None for value in values):
+        return LookupResult(None, "invalid_or_conflicting_values")
+    quote = TollQuote(values[0], values[1], normal_fare, duration_min=values[2],
+                      sources=tuple(sources))
+>>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
     return LookupResult(quote, "matched" if all(v is not None for v in values) else "partial_match")
 
 
@@ -138,8 +178,14 @@ def registered_names(db_path: Path, names: list[str], *,
 def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
                 vehicle_type: str = "普通車", fare: str = "etc_toll",
                 allow_normal_fallback: bool = False,
+<<<<<<< HEAD
                 route_no: int = 1,
                 route_names: list[str] | None = None) -> dict[tuple[str, str], LookupResult]:
+=======
+                time_unit: str = "minutes",
+                route_names: list[str] | None = None,
+                include_cached_here: bool = True) -> dict[tuple[str, str], LookupResult]:
+>>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
     if fare not in {"etc_toll", "normal_toll"}:
         raise TollRatesError("料金区分の設定が不正です。")
     if not pairs:
@@ -242,7 +288,11 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
         elif len(raw_pairs) != 1:
             result = LookupResult(None, "ambiguous_names")
         else:
+<<<<<<< HEAD
             result = _quote(rows, fare, allow_normal_fallback)
+=======
+            result = _quote(rows, fare, allow_normal_fallback, time_unit, include_cached_here)
+>>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
         cache[pair] = result
         return result
 

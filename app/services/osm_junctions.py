@@ -10,6 +10,10 @@ from functools import lru_cache
 from pathlib import Path
 
 from app.config import settings
+<<<<<<< HEAD
+=======
+from app.services.polyline_utils import decode_polyline
+>>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
 from app.services.osrm_access import catalogue_junctions
 
 EARTH_RADIUS_M = 6371000.0
@@ -157,10 +161,23 @@ def _extract_interchanges_along_route(points: list[tuple[float, float]]) -> list
         if best_dist <= settings.junction_match_radius_m:
             # 同名ICが複数マッチした場合はルート進行順が早い方を採用
             if identity not in matched or best_progress < matched[identity]["progress"]:
+<<<<<<< HEAD
+=======
+                here = here_coords.get(name)
+                entrance = here["entrance"] if here else {"lat": j["lat"], "lng": j["lng"]}
+                exit_ = here["exit"] if here else {"lat": j["lat"], "lng": j["lng"]}
+>>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
                 matched[identity] = {
                     "name": name,
                     "anchor_lat": j["lat"],
                     "anchor_lng": j["lng"],
+<<<<<<< HEAD
+=======
+                    "entrance_lat": entrance["lat"],
+                    "entrance_lng": entrance["lng"],
+                    "exit_lat": exit_["lat"],
+                    "exit_lng": exit_["lng"],
+>>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
                     "type": j["type"],
                     "progress": best_progress,
                 }
@@ -171,6 +188,13 @@ def _extract_interchanges_along_route(points: list[tuple[float, float]]) -> list
             "name": v["name"],
             "anchor_lat": v["anchor_lat"],
             "anchor_lng": v["anchor_lng"],
+<<<<<<< HEAD
+=======
+            "entrance_lat": v["entrance_lat"],
+            "entrance_lng": v["entrance_lng"],
+            "exit_lat": v["exit_lat"],
+            "exit_lng": v["exit_lng"],
+>>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
             "type": v["type"],
             "order": i,
             "progress_m": v["progress"],
