@@ -11,6 +11,8 @@ from typing import Literal
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    nominatim_url: str = "http://127.0.0.1:8090"
+    nominatim_timeout_seconds: float = Field(default=15, gt=0, le=60)
     abr_geocoder_url: str = "http://127.0.0.1:3000"
     # These are distinct self-hosted graphs, built with surface.lua / highway.lua.
     osrm_reference_url: str = "http://127.0.0.1:5002"

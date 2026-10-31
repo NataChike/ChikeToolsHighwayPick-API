@@ -8,7 +8,7 @@ from app.services.reference_routes import get_reference_route
 async def check(address):
     if address:
         result = await geocode(address)
-        print('ABR: OK, source=' + result.source)
+        print('Geocoding: OK, source=' + result.source)
     # Land-road reference must be able to cross the existing Hirai/Moriya test area.
     route = await get_reference_route((35.732337,139.8818),(35.9388965,139.967674))
     print('Reference OSRM: OK,',route['distance_km'],'km,',route['duration_min'],'min')

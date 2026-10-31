@@ -10,7 +10,8 @@ from app.services.osm_junctions import _extract_interchanges_along_route
 from app.models.route_request import RouteRequest
 
 
-def feature(level='rsdtdsp_rsdt',score=1,unmatched=''):
+def feature(level='rsdtdsp_rsdt',score=1,unmatched=None):
+    if unmatched is None: unmatched=[]
     return {'features':[{'properties':{'score':score,'match_level':level,
             'coordinates_level':level,'unmatched_address':unmatched},
             'geometry':{'type':'Point','coordinates':[139.85,35.71]}}]}
@@ -21,6 +22,8 @@ class AbrTests(unittest.IsolatedAsyncioTestCase):
         requests=[]
         def handler(req):
             requests.append(req)
+            if req.url.path.endswith("/search"):
+                return httpx.Response(200,json=[])
             if error: raise error
             return httpx.Response(200,json=result)
         original=httpx.AsyncClient
@@ -40,17 +43,30 @@ class AbrTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(str(requests[0].url).split('/geocode')[0],settings.abr_geocoder_url)
         self.assertEqual(requests[0].url.params['address'],'東京都千代田区丸の内1丁目9番1号')
 
-    async def test_no_centroid_or_partial_fallback(self):
+    async def test_no_centroid_or_partial_abr_match(self):
         for response in [feature(level='town'), feature(score=.5), feature(unmatched='小岩駅'),
                          {'features':[]}, {'features':[{},{}]}, {'features':[{}]}]:
             result,requests=await self.request(response)
             self.assertIsInstance(result,geocoding.GeocodingError)
-            self.assertEqual(len(requests),1)
+            self.assertEqual(len(requests),2)
 
-    async def test_connection_error_has_no_other_provider(self):
+    async def test_actual_abr_array_unmatched_format(self):
+        # ABR 3.0.51 returns unmatched_address as an array, even with score=1.
+        data=feature(level='rsdtdsp_blk',unmatched=['-1'])
+        data['features'][0]['properties']['matched_address']='東京都千代田区丸の内一丁目9'
+        data['features'][0]['geometry']['coordinates']=[139.767242,35.681252]
+        result,requests=await self.request(data)
+        self.assertIsInstance(result,geocoding.GeocodingError)
+        self.assertEqual(len(requests),2)
+        data['features'][0]['properties']['unmatched_address']=[]
+        result,requests=await self.request(data)
+        self.assertEqual(result.coordinates,(35.681252,139.767242))
+        self.assertEqual(result.source,'abr')
+
+    async def test_connection_error_attempts_nominatim(self):
         value,requests=await self.request(error=httpx.ConnectError('offline'))
         self.assertIsInstance(value,geocoding.GeocodingError)
-        self.assertEqual(len(requests),1)
+        self.assertEqual(len(requests),2)
 
     async def test_blank_address(self):
         with self.assertRaises(geocoding.GeocodingError): await geocoding.geocode('  ')

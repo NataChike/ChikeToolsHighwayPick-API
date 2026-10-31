@@ -69,14 +69,15 @@ updates={'TOLL_RATES_DB_PATH':'data/highway_pick.db','TOLL_RATES_VEHICLE_TYPE':'
          'TOLL_RATES_ROUTE_NO':'1'}
 # Respect an existing reference/ABR URL; otherwise use the local service defaults.
 for key,default in [('ABR_GEOCODER_URL','http://127.0.0.1:3000'),
-                    ('OSRM_REFERENCE_URL','http://127.0.0.1:5002')]:
+                    ('OSRM_REFERENCE_URL','http://127.0.0.1:5002'),
+                    ('NOMINATIM_URL','http://127.0.0.1:8090')]:
     if not re.search(rf'^\s*(?:export\s+)?{key}\s*=', text, re.M): updates[key]=default
 for k,v in updates.items():
     pattern=rf'^\s*(?:export\s+)?{re.escape(k)}\s*=.*$'
     if re.search(pattern,text,re.M): text=re.sub(pattern,f'{k}={v}',text,flags=re.M)
     else: text=text.rstrip('\n')+f'\n{k}={v}\n'
 # Remove obsolete credentials/settings without printing secrets.
-text=re.sub(r'^\s*(?:export\s+)?(?:HERE_[A-Z0-9_]+|GOOGLE_MAPS_API_KEY|NOMINATIM_URL|TOLL_RATES_TIME_UNIT)\s*=.*(?:\n|$)', '',text,flags=re.M)
+text=re.sub(r'^\s*(?:export\s+)?(?:HERE_[A-Z0-9_]+|GOOGLE_MAPS_API_KEY|TOLL_RATES_TIME_UNIT)\s*=.*(?:\n|$)', '',text,flags=re.M)
 tmp=p.with_name('.env.tolls-new'); tmp.write_text(text); tmp.chmod(p.stat().st_mode & 0o777); tmp.replace(p)
 PY
 # Remove only known retired modules. Current runtime data and catalogues remain.

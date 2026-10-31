@@ -58,7 +58,7 @@ class RouteService:
         try:
             return await self._calculate(req)
         except geocoding.GeocodingError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from None
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
         except (JunctionsDataNotFoundError, toll_rates.TollRatesError) as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from None
         except OsrmError as exc:
@@ -77,7 +77,7 @@ class RouteService:
         else:
             geo = await geocoding.geocode(req.destination)
             destination = geo.coordinates
-        stages["geocoding_abr_s"] = round(time.perf_counter() - started, 3)
+        stages["geocoding_s"] = round(time.perf_counter() - started, 3)
         reference_started = time.perf_counter()
         fastest = await reference_routes.get_reference_route(origin, destination)
         stages["reference_osrm_s"] = round(time.perf_counter() - reference_started, 3)

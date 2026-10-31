@@ -1,4 +1,4 @@
-"""ABR-only address geocoding; never fall back to another provider."""
+"""ABR first, then self-hosted Nominatim for addresses and facilities."""
 import asyncio
 import logging
 import math
@@ -34,8 +34,13 @@ def normalize_address(address: str) -> str:
     return _ADDRESS_NUMBERS.sub(replace, address.strip())
 
 
+NOT_FOUND_MESSAGE = "施設名、住所がヒットしませんでした。住所の番地を無くすなどして、より抽象的なキーワードで再度検索してみてください。"
+
+
 class GeocodingError(RuntimeError):
-    pass
+    def __init__(self, message, *, status_code=422):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 @dataclass(frozen=True)
@@ -66,7 +71,7 @@ def _abr_result(data) -> tuple[float, float] | None:
     # Reject municipality/town centroids and partially matched facility names.
     levels = {"rsdtdsp_rsdt", "rsdtdsp_blk", "parcel"}
     if (not math.isfinite(score) or not settings.abr_min_score <= score <= 1
-            or props.get("unmatched_address") not in (None, "")
+            or props.get("unmatched_address") not in (None, "", [])
             or props.get("match_level") not in levels
             or props.get("coordinates_level") not in levels):
         return None
@@ -89,22 +94,59 @@ async def _abr_geocode(address: str):
         return _abr_result(response.json())
 
 
+def _nominatim_result(data) -> tuple[float, float] | None:
+    if not isinstance(data, list):
+        raise ValueError("invalid Nominatim response")
+    # Nominatim orders matches by its own ranking. Importance is not confidence.
+    # Include address/street/area results so less-specific queries remain useful.
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        try:
+            if item.get("address", {}).get("country_code", "").lower() != "jp":
+                continue
+            return _coordinates(item["lat"], item["lon"])
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+            continue
+    return None
+
+
+async def _nominatim_geocode(query: str):
+    if not settings.nominatim_url.strip():
+        raise GeocodingError("Nominatimの接続URLが未設定です。", status_code=503)
+    async with httpx.AsyncClient(timeout=settings.nominatim_timeout_seconds,
+                                 follow_redirects=False, trust_env=False) as client:
+        response = await client.get(settings.nominatim_url.rstrip("/") + "/search",
+                                    params={"q": query, "format": "jsonv2", "limit": 5,
+                                            "countrycodes": "jp", "addressdetails": 1,
+                                            "namedetails": 1, "dedupe": 1,
+                                            "accept-language": "ja"},
+                                    headers={"User-Agent": "ChikeToolsHighwayPickAPI/1.0"})
+        response.raise_for_status()
+        return _nominatim_result(response.json())
+
+
 async def geocode(address: str) -> GeocodingResult:
     original_address = address.strip()
-    address = normalize_address(original_address)
-    if not address:
-        raise GeocodingError("住所または施設名を入力してください。")
-    if address != original_address:
+    if not original_address:
+        raise GeocodingError(NOT_FOUND_MESSAGE)
+    normalized = normalize_address(original_address)
+    if normalized != original_address:
         logger.info("Geocoding address notation normalized")
-    try:
-        coordinates = await asyncio.wait_for(
-            _abr_geocode(address), timeout=settings.geocoding_local_timeout_seconds)
-    except (httpx.HTTPError, asyncio.TimeoutError, ValueError, TypeError,
-            KeyError, AttributeError, OverflowError) as exc:
-        logger.warning("Geocoding source=abr: %s", type(exc).__name__)
-        raise GeocodingError("ABRで住所を検索できません。接続先と稼働状況を確認してください。") from None
-    if coordinates is None:
-        raise GeocodingError("ABRで住所を十分な精度で特定できませんでした。"
-                            "施設名ではなく番地を含む住所、または緯度経度を指定してください。")
-    logger.info("Geocoding source=abr")
-    return GeocodingResult(coordinates, "abr")
+    failures = 0
+    providers = (("abr", _abr_geocode, normalized, settings.geocoding_local_timeout_seconds),
+                 ("nominatim", _nominatim_geocode, original_address, settings.nominatim_timeout_seconds))
+    for source, lookup, query, timeout in providers:
+        try:
+            coordinates = await asyncio.wait_for(lookup(query), timeout=timeout)
+            if coordinates is not None:
+                logger.info("Geocoding source=%s", source)
+                return GeocodingResult(coordinates, source)
+            logger.info("Geocoding source=%s: no acceptable match", source)
+        except (GeocodingError, httpx.HTTPError, asyncio.TimeoutError, ValueError, TypeError,
+                KeyError, IndexError, AttributeError, OverflowError) as exc:
+            failures += 1
+            # Never log raw queries, response bodies or request URLs.
+            logger.warning("Geocoding source=%s: %s", source, type(exc).__name__)
+    # Keep the requested user message on both no-match and backend failure paths.
+    raise GeocodingError(NOT_FOUND_MESSAGE, status_code=503 if failures else 422)
