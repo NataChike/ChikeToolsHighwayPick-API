@@ -169,6 +169,7 @@ def _extract_interchanges_along_route(points: list[tuple[float, float]]) -> list
     return [
         {
             "name": v["name"],
+            "name_source": "osm",
             "anchor_lat": v["anchor_lat"],
             "anchor_lng": v["anchor_lng"],
             "type": v["type"],

@@ -26,3 +26,9 @@ def pricing_note(quote):
     if quote.via_names:
         notes.append("DBの区間料金を合算しています（経由: " + " → ".join(quote.via_names) + "）。")
     return "".join(notes)
+
+
+async def record_route_names(interchanges):
+    observations=[ic["name"] for ic in interchanges]
+    return await asyncio.to_thread(toll_rates.record_route_names,
+                                  BACKEND_ROOT / settings.toll_rates_db_path, observations)

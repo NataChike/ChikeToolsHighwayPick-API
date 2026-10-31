@@ -33,6 +33,7 @@ class PipelineTests(unittest.TestCase):
              patch(svc+'reference_routes.get_reference_route',AsyncMock(return_value=reference)), \
              patch(svc+'extract_interchanges_along_route',AsyncMock(return_value=rows)), \
              patch(svc+'for_interchange',side_effect=lambda name,**kw: entries[name]), \
+             patch(svc+'highway_pricing.record_route_names',AsyncMock(return_value={})), \
              patch(svc+'record_access'),patch(svc+'OsrmClient',FakeOsrm), \
              patch(svc+'Corridor') as corridor:
             corridor.return_value.accepts.return_value=True
@@ -50,6 +51,7 @@ class PipelineTests(unittest.TestCase):
              patch('app.services.route_service.reference_routes.get_reference_route',AsyncMock(return_value={
                 'geometry':[(35.7,139.8),(35.8,139.9)],'distance_km':10,'duration_min':10})) as ref, \
              patch('app.services.route_service.extract_interchanges_along_route',AsyncMock(return_value=[])), \
+             patch('app.services.route_service.highway_pricing.record_route_names',AsyncMock(return_value={})), \
              patch('app.services.route_service.OsrmClient',FakeOsrm):
             result=asyncio.run(RouteService().compute_route_patterns(RouteRequest(
                 origin='小岩駅',destination='守谷SA',origin_lat=35.7,origin_lng=139.8,

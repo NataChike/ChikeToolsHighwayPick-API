@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app.services import ic_jct_names
+
 
 class TollRatesError(RuntimeError):
     pass
@@ -117,7 +119,14 @@ def registered_names(db_path: Path, names: list[str], *,
     if not names:
         return set()
     vehicle_type = _vehicle_type(vehicle_type)
-    requested_keys = {_key(name) for name in names}
+    try:
+        with closing(sqlite3.connect(db_path.resolve().as_uri()+"?mode=ro",uri=True,timeout=3)) as conn:
+            index=ic_jct_names.NameIndex(conn,_key)
+            requested = {name:index.resolve(name) for name in names}
+    except (sqlite3.Error,OSError,ValueError,ic_jct_names.NameMasterError) as exc:
+        raise TollRatesError("IC/JCT名称マスターを読み込めません。") from exc
+    requested_keys = {_key(resolved or name) for name,(resolved,reason) in requested.items()
+                      if reason not in {"ambiguous_alias","ambiguous_name"}}
     found_keys = set()
     try:
         with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as conn:
@@ -132,10 +141,11 @@ def registered_names(db_path: Path, names: list[str], *,
                     found_keys.add(_key(name))
     except (sqlite3.Error, OSError, ValueError) as exc:
         raise TollRatesError("料金データベースのIC/JCT名を確認できません。") from exc
-    return {name for name in names if _key(name) in found_keys}
+    return {name for name,(resolved,reason) in requested.items()
+            if reason not in {"ambiguous_alias","ambiguous_name"} and _key(resolved or name) in found_keys}
 
 
-def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
+def _lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
                 vehicle_type: str = "普通車", fare: str = "etc_toll",
                 allow_normal_fallback: bool = False,
                 route_no: int = 1,
@@ -370,3 +380,45 @@ def lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
                 result = LookupResult(quote, "aggregated_two_segments")
         results[pair] = result
     return results
+
+
+def lookup_many(db_path: Path, pairs: list[tuple[str,str]], *,
+                vehicle_type="普通車", fare="etc_toll", allow_normal_fallback=False,
+                route_no=1, route_names=None):
+    if not pairs:
+        return {}
+    try:
+        with closing(sqlite3.connect(db_path.resolve().as_uri()+"?mode=ro",uri=True,timeout=3)) as conn:
+            _prepare_source(conn,route_no)
+            index=ic_jct_names.NameIndex(conn,_key)
+            def canonical(name):
+                resolved,_=index.resolve(name)
+                return resolved if resolved is not None else name
+            mapped=[(canonical(a),canonical(b)) for a,b in pairs]
+            mapped_route=[canonical(n) for n in route_names] if route_names is not None else None
+            # Never select a fare if the master explicitly maps an alias ambiguously.
+            ambiguous={name for pair in pairs for name in pair
+                       if index.resolve(name)[1] in {"ambiguous_alias","ambiguous_name"}}
+    except (sqlite3.Error,OSError,ValueError,ic_jct_names.NameMasterError) as exc:
+        raise TollRatesError("IC/JCT名称マスターまたは料金DBを読み込めません。") from exc
+    results=_lookup_many(db_path,mapped,vehicle_type=vehicle_type,fare=fare,
+                         allow_normal_fallback=allow_normal_fallback,route_no=route_no,
+                         route_names=mapped_route)
+    return {pair: LookupResult(None,"ambiguous_names") if any(n in ambiguous for n in pair)
+            else results[resolved] for pair,resolved in zip(pairs,mapped)}
+
+
+def record_route_names(db_path: Path, observations):
+    try:
+        with closing(sqlite3.connect(db_path.resolve().as_uri()+"?mode=rw",uri=True,timeout=3)) as conn:
+            conn.execute("PRAGMA foreign_keys=ON")
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                stats=ic_jct_names.observe(conn,observations,_key)
+                conn.commit()
+                return stats
+            except BaseException:
+                conn.rollback()
+                raise
+    except (sqlite3.Error,OSError,ValueError,ic_jct_names.NameMasterError) as exc:
+        raise TollRatesError("不足IC/JCT名を保存できません。名称マスターの作成・DB書込権限を確認してください。") from exc

@@ -89,6 +89,10 @@ class RouteService:
             raise OsrmError("参考経路の形状を読み込めません。", reason="reference_geometry") from None
 
         stages["ic_extraction_s"] = round(time.perf_counter() - extraction_started, 3)
+        name_started = time.perf_counter()
+        name_stats = await highway_pricing.record_route_names(raw)
+        stages["name_master_s"] = round(time.perf_counter() - name_started, 3)
+        logger.info("IC/JCT name master: %s", name_stats)
         access_started = time.perf_counter()
         path = Path(settings.osrm_access_points_path)
         try:
