@@ -1,8 +1,4 @@
-<<<<<<< HEAD
 """Local database fares only. Distances/times come from OSRM."""
-=======
-"""Local database fares only. Distances/times come from OSRM, never HERE."""
->>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
 import asyncio
 from pathlib import Path
 
@@ -18,12 +14,7 @@ async def get_quotes(interchanges, pairs, *, route_names):
         toll_rates.lookup_many, BACKEND_ROOT / settings.toll_rates_db_path, names,
         vehicle_type=settings.toll_rates_vehicle_type, fare=settings.toll_rates_fare,
         allow_normal_fallback=settings.toll_rates_allow_normal_fallback,
-<<<<<<< HEAD
         route_no=settings.toll_rates_route_no, route_names=route_names,
-=======
-        time_unit=settings.toll_rates_time_unit, route_names=route_names,
-        include_cached_here=False,
->>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
     )
 
 

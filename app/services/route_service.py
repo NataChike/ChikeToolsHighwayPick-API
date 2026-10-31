@@ -1,8 +1,4 @@
-<<<<<<< HEAD
 """OSRM reference corridor + local OSRM segments + read-only database fares."""
-=======
-"""Google reference corridor + local OSRM segments + read-only database fares."""
->>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
 import asyncio
 import logging
 import time
@@ -18,21 +14,13 @@ from app.models.inter_change import Interchange
 from app.models.lat_lng import LatLng
 from app.models.route_response import RouteResponse
 from app.models.segment_result import SegmentResult
-<<<<<<< HEAD
 from app.services import geocoding, reference_routes, highway_pricing, toll_rates
-=======
-from app.services import geocoding, google_routes, highway_pricing, toll_rates
->>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
 from app.services.osm_junctions import JunctionsDataNotFoundError, extract_interchanges_along_route
 from app.services.osrm_access import for_interchange, resolve_interchange
 from app.services.osrm_runtime import record_access
 from app.services.osrm_verified_roles import absent_role_source
 from app.services.osrm_corridor import Corridor
 from app.services.osrm_routes import OsrmClient, OsrmError, gap_m
-<<<<<<< HEAD
-=======
-from app.services.polyline_utils import decode_polyline
->>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
 
 logger = logging.getLogger("highway_route")
 # One active route calculation per process protects the Pi from quadratic fan-out.
@@ -71,11 +59,6 @@ class RouteService:
             return await self._calculate(req)
         except geocoding.GeocodingError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from None
-<<<<<<< HEAD
-=======
-        except google_routes.GoogleRoutesError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from None
->>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
         except (JunctionsDataNotFoundError, toll_rates.TollRatesError) as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from None
         except OsrmError as exc:
@@ -84,16 +67,11 @@ class RouteService:
     async def _calculate(self, req):
         started = time.perf_counter()
         stages = {}
-<<<<<<< HEAD
-=======
-        google_calls = 0
->>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
         if req.origin_lat is not None and req.origin_lng is not None:
             origin = (req.origin_lat, req.origin_lng)
         else:
             geo = await geocoding.geocode(req.origin)
             origin = geo.coordinates
-<<<<<<< HEAD
         if req.destination_lat is not None and req.destination_lng is not None:
             destination = (req.destination_lat, req.destination_lng)
         else:
@@ -109,22 +87,6 @@ class RouteService:
             corridor = Corridor(fastest["geometry"], settings.osrm_corridor_radius_m)
         except (ValueError, IndexError, TypeError):
             raise OsrmError("参考経路の形状を読み込めません。", reason="reference_geometry") from None
-=======
-            google_calls += geo.source == "google"
-        geo = await geocoding.geocode(req.destination)
-        destination = geo.coordinates
-        google_calls += geo.source == "google"
-        # Keep the original Google corridor / baseline, but never use its fare.
-        fastest = await google_routes.get_fastest_route(origin, destination)
-        google_calls += 1
-        stages["geocoding_google_s"] = round(time.perf_counter() - started, 3)
-        extraction_started = time.perf_counter()
-        raw = await extract_interchanges_along_route(fastest["encoded_polyline"])
-        try:
-            corridor = Corridor(decode_polyline(fastest["encoded_polyline"]), settings.osrm_corridor_radius_m)
-        except (ValueError, IndexError, TypeError):
-            raise OsrmError("Google候補経路の形状を読み込めません。", reason="reference_geometry") from None
->>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
 
         stages["ic_extraction_s"] = round(time.perf_counter() - extraction_started, 3)
         access_started = time.perf_counter()
@@ -295,19 +257,11 @@ class RouteService:
             logger.info("OSRM performance: stages=%s http_counts=%s http_seconds=%s checks=%s",
                         stages, dict(client.metrics),
                         {k: round(v, 3) for k, v in client.timings.items()}, dict(detail_checks))
-<<<<<<< HEAD
             logger.info("Routing calls: OSRM=%d (reference=1); candidates=%d patterns=%d skipped=%s",
                         client.calls + 1, len(pairs), len(patterns), dict(skipped))
 
         notices = ["候補区間の距離・時間は自前OSRMの推定値（渋滞反映なし）、料金はDBです。",
                    "参考経路は一般道・高速を含む自前OSRMです（渋滞反映なし）。参考経路全体の料金は未算定です。"]
-=======
-            logger.info("Routing calls: Google=%d OSRM=%d HERE=0; candidates=%d patterns=%d skipped=%s",
-                        google_calls, client.calls, len(pairs), len(patterns), dict(skipped))
-
-        notices = ["候補区間の距離・時間は自前OSRMの推定値（渋滞反映なし）、料金はDBです。",
-                   "最速参考経路はGoogleです。参考経路全体の料金は未算定です。"]
->>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
         if missing:
             notices.append("方向別接続点が未登録のため除外したIC: " + "、".join(missing))
         if skipped:
@@ -318,12 +272,7 @@ class RouteService:
             b = points["exits"][0] if points["exits"] else points["entrances"][0]
             display.append(Interchange(
                 name=ic["name"], entrance_lat=a.lat, entrance_lng=a.lng,
-<<<<<<< HEAD
                 exit_lat=b.lat, exit_lng=b.lng, type=ic["type"], order=ic["order"]))
-=======
-                exit_lat=b.lat, exit_lng=b.lng, type=ic["type"], order=ic["order"],
-                here_matched=False))
->>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
         return RouteResponse(
             origin=LatLng(lat=origin[0], lng=origin[1]),
             destination=LatLng(lat=destination[0], lng=destination[1]),

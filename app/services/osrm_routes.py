@@ -71,7 +71,6 @@ def gap_m(a, b):
 
 
 def _base_url(mode):
-<<<<<<< HEAD
     urls = {"surface": settings.osrm_surface_url, "highway": settings.osrm_highway_url,
             "reference": settings.osrm_reference_url}
     if mode not in urls:
@@ -81,9 +80,6 @@ def _base_url(mode):
                                       settings.osrm_highway_url.rstrip("/")}:
         raise OsrmError("参考経路には一般道と高速を含む専用OSRMを設定してください。",
                         reason="configuration", status_code=503)
-=======
-    url = (settings.osrm_surface_url if mode == "surface" else settings.osrm_highway_url).rstrip("/")
->>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
     parsed = urlsplit(url)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
         raise OsrmError("OSRM接続URLの設定が不正です。", reason="configuration", status_code=503)
@@ -106,11 +102,7 @@ class OsrmClient:
     async def __aenter__(self):
         if self.owned:
             self.client = httpx.AsyncClient(
-<<<<<<< HEAD
                 timeout=settings.osrm_timeout_seconds, follow_redirects=False, trust_env=False,
-=======
-                timeout=settings.osrm_timeout_seconds, follow_redirects=False,
->>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
                 limits=httpx.Limits(max_connections=settings.osrm_concurrency,
                                     max_keepalive_connections=settings.osrm_concurrency))
         return self
@@ -119,15 +111,9 @@ class OsrmClient:
         if self.owned:
             await self.client.aclose()
 
-<<<<<<< HEAD
     async def route(self, mode: Literal["surface", "highway", "reference"], origin, destination,
                     *, radiuses=None, bearings=(None, None)):
         if mode not in {"surface", "highway", "reference"}:
-=======
-    async def route(self, mode: Literal["surface", "highway"], origin, destination,
-                    *, radiuses=None, bearings=(None, None)):
-        if mode not in {"surface", "highway"}:
->>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
             raise ValueError("unknown OSRM graph")
         origin = coordinates(*origin)
         destination = coordinates(*destination)

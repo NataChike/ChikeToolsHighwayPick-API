@@ -12,11 +12,7 @@ router = APIRouter(prefix="/api/highway-pick/osrm", tags=["osrm"])
 
 
 class Request(BaseModel):
-<<<<<<< HEAD
     graph: Literal["surface", "highway", "reference"]
-=======
-    graph: Literal["surface", "highway"]
->>>>>>> e4f8f508c694af05d434edec0af347309ba5d666
     origin: LatLng
     destination: LatLng
     origin_radius_m: float = Field(default=2, gt=0, le=1000)
