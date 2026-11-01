@@ -14,6 +14,7 @@ from app.models.inter_change import Interchange
 from app.models.lat_lng import LatLng
 from app.models.route_response import RouteResponse
 from app.models.segment_result import SegmentResult
+from app.services.search_scope import LEVEL_LABELS, select_endpoint_indices, directional_pair_count
 from app.services import geocoding, reference_routes, highway_pricing, toll_rates
 from app.services.osm_junctions import JunctionsDataNotFoundError, extract_interchanges_along_route
 from app.services.osrm_access import for_interchange, resolve_interchange
@@ -93,6 +94,10 @@ class RouteService:
         name_stats = await highway_pricing.record_route_names(raw)
         stages["name_master_s"] = round(time.perf_counter() - name_started, 3)
         logger.info("IC/JCT name master: %s", name_stats)
+        excluded_names = set(name_stats.get("excluded_names", []))
+        pricing_raw = [ic for ic in raw if ic["name"] not in excluded_names]
+        if excluded_names:
+            logger.info("料金表に存在しないため料金候補から除外: %s", ", ".join(sorted(excluded_names)))
         access_started = time.perf_counter()
         path = Path(settings.osrm_access_points_path)
         try:
@@ -102,7 +107,7 @@ class RouteService:
             catalog_version = str(path)
         endpoints = []
         missing = []
-        ic_rows = [ic for ic in raw if ic["type"] == "IC"]
+        ic_rows = [ic for ic in pricing_raw if ic["type"] == "IC"]
         for index, ic in enumerate(ic_rows):
             # Tariff boundaries (JCT) are not surface-road entrances/exits.
             if ic["type"] != "IC":
@@ -133,16 +138,27 @@ class RouteService:
             endpoints.append((ic, points))
         if missing:
             logger.warning("OSRM access points missing: %s", ", ".join(missing))
-        if not endpoints and any(ic["type"] == "IC" for ic in raw):
+        if not endpoints and any(ic["type"] == "IC" for ic in pricing_raw):
             raise OsrmError("候補ICの方向別OSRM接続点が未登録です。接続点データを追加してください。",
                             reason="access_points_missing", status_code=503)
         stages["access_resolution_s"] = round(time.perf_counter() - access_started, 3)
+        all_endpoints = endpoints
+        selected_indices = select_endpoint_indices(
+            len(all_endpoints), req.search_level,
+            [i for i, (_, p) in enumerate(all_endpoints) if p["entrances"]],
+            [i for i, (_, p) in enumerate(all_endpoints) if p["exits"]])
+        endpoints = [all_endpoints[i] for i in selected_indices]
         interchanges = [ic for ic, _ in endpoints]
         pairs = [(i, j) for i, j in combinations(range(len(endpoints)), 2)
                  if endpoints[i][1]["entrances"] and endpoints[j][1]["exits"]]
+        search_summary = dict(
+            detected_ic_count=len(ic_rows), available_ic_count=len(all_endpoints),
+            selected_ic_count=len(endpoints), candidate_pairs=len(pairs),
+            all_candidate_pairs=directional_pair_count(all_endpoints))
+        logger.info("Search scope: level=%s summary=%s", req.search_level, search_summary)
         pricing_started = time.perf_counter()
         quotes = await highway_pricing.get_quotes(
-            interchanges, pairs, route_names=[ic["name"] for ic in raw])
+            interchanges, pairs, route_names=[ic["name"] for ic in pricing_raw])
         stages["tariff_db_s"] = round(time.perf_counter() - pricing_started, 3)
         routing_started = time.perf_counter()
         detail_checks = Counter()
@@ -266,12 +282,17 @@ class RouteService:
 
         notices = ["候補区間の距離・時間は自前OSRMの推定値（渋滞反映なし）、料金はDBです。",
                    "参考経路は一般道・高速を含む自前OSRMです（渋滞反映なし）。参考経路全体の料金は未算定です。"]
+        notices.append("検索の詳しさ: " + LEVEL_LABELS[req.search_level] + "。")
+        if req.search_level != "all":
+            notices.append("入口・出口候補を絞って比較しています。詳しく検索すると候補が増える場合があります。")
+        if excluded_names:
+            notices.append("料金表に存在しないため料金計算から除外した地点: " + "、".join(sorted(excluded_names)))
         if missing:
             notices.append("方向別接続点が未登録のため除外したIC: " + "、".join(missing))
         if skipped:
             notices.append("除外した候補: " + "、".join(f"{key}={count}件" for key, count in skipped.items()))
         display = []
-        for ic, points in endpoints:
+        for ic, points in all_endpoints:
             a = points["entrances"][0] if points["entrances"] else points["exits"][0]
             b = points["exits"][0] if points["exits"] else points["entrances"][0]
             display.append(Interchange(
@@ -283,4 +304,5 @@ class RouteService:
             fastest_route_distance_km=fastest["distance_km"],
             fastest_route_duration_min=fastest["duration_min"],
             fastest_route_toll_yen=None, toll_estimation_note="".join(notices),
+            search_level=req.search_level, search_summary=search_summary,
             interchanges=display, patterns=sorted(patterns, key=lambda p: (p.total_toll_yen, p.total_duration_min)))

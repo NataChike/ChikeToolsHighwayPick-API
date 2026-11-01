@@ -19,6 +19,7 @@ def main(argv=None):
     actions.add_argument('--add',action='store_true',help='確認済みの対応を登録')
     actions.add_argument('--resolve',metavar='UUID',help='不足レコードを正式名へ対応付け')
     actions.add_argument('--set',type=int,dest='master_id',help='既存マスターIDの対応を修正')
+    actions.add_argument('--no-tariff',metavar='UUID',help='料金表に存在しない地点として料金計算から除外')
     actions.add_argument('--ignore',metavar='UUID',help='ICでない地点などを対象外にする')
     actions.add_argument('--reopen',metavar='UUID',help='対象外の不足レコードを再確認する')
     actions.add_argument('--refresh',action='store_true',help='直接編集後の解決状態を再判定')
@@ -30,7 +31,7 @@ def main(argv=None):
     if (args.add or args.resolve or args.master_id is not None) and not args.name:
         parser.error('--nameを指定してください。')
     if args.add and not args.osm_name:parser.error('--addには--osm-nameが必要です。')
-    writing=any((args.init,args.add,args.resolve,args.master_id is not None,args.ignore,args.reopen,args.refresh))
+    writing=any((args.init,args.add,args.resolve,args.master_id is not None,args.ignore,args.reopen,args.no_tariff,args.refresh))
     try:
         with closing(sqlite3.connect(args.db.expanduser().resolve().as_uri()+('?mode=rw' if writing else '?mode=ro'),
                                      uri=True,timeout=3,isolation_level=None)) as conn:
@@ -55,8 +56,14 @@ def main(argv=None):
                             if not row:raise ic_jct_names.NameMasterError('指定したマスターIDが見つかりません。')
                             result={'master_id':ic_jct_names.register_alias(conn,toll_rates._key,row[0],args.name,replace=True)}
                         else:
-                            identity=args.ignore or args.reopen
-                            status='ignored' if args.ignore else 'open'
+                            identity=args.ignore or args.reopen or args.no_tariff
+                            row=conn.execute('SELECT osm_name FROM not_found_ic_jct WHERE id=?',(identity,)).fetchone()
+                            if not row:raise ic_jct_names.NameMasterError('不足レコードのUUIDが見つかりません。')
+                            if args.no_tariff:
+                                ic_jct_names.set_no_tariff(conn,toll_rates._key,row[0])
+                            else:
+                                ic_jct_names.clear_no_tariff(conn,toll_rates._key,row[0])
+                            status=ic_jct_names.NO_TARIFF if args.no_tariff else ('ignored' if args.ignore else 'open')
                             changed=conn.execute('UPDATE not_found_ic_jct SET status=?,master_id=NULL WHERE id=?',(status,identity))
                             if changed.rowcount!=1:raise ic_jct_names.NameMasterError('不足レコードのUUIDが見つかりません。')
                             result={'id':identity,'status':status}

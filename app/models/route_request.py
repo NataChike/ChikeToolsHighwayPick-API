@@ -1,8 +1,11 @@
+from app.services.search_scope import SearchLevel
+
 from pydantic import BaseModel, Field, model_validator
 
 class RouteRequest(BaseModel):
     origin: str  # 住所(ABRで座標化する)。表示用ラベルとしても使う
     destination: str
+    search_level: SearchLevel = "standard"
     # 「現在地」ボタンで取得した座標。指定された場合はGeocodingせず、この座標を直接使う
     origin_lat: float | None = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
     origin_lng: float | None = Field(default=None, ge=-180, le=180, allow_inf_nan=False)

@@ -82,10 +82,12 @@ def read_actions(path):
                 if None in row or any(value is None for value in row.values()):
                     raise CsvError('列数がヘッダーと一致しません。')
                 action = row['action'].strip().lower()
+                if action == '料金表に存在しない' or (not action and row.get('status', '').strip() == '料金表に存在しない'):
+                    action = 'no_tariff'
                 if not action:
                     continue
-                if action not in ('resolve', 'ignore'):
-                    raise CsvError('actionはresolve、ignore、または空欄にしてください。')
+                if action not in ('resolve', 'ignore', 'no_tariff', 'reopen'):
+                    raise CsvError('actionはresolve、ignore、no_tariff（料金表に存在しない）、reopen、または空欄にしてください。')
                 identity, raw = row['id'], row['osm_name']
                 try:
                     UUID(identity)
@@ -98,8 +100,8 @@ def read_actions(path):
                 canonical = row['ic_jct_name'].strip()
                 if action == 'resolve' and not canonical:
                     raise CsvError('resolveにはic_jct_nameが必要です。')
-                if action == 'ignore' and canonical:
-                    raise CsvError('ignoreのic_jct_nameは空欄にしてください。')
+                if action in ('ignore', 'no_tariff', 'reopen') and canonical:
+                    raise CsvError('ignore/no_tariff/reopenのic_jct_nameは空欄にしてください。')
                 seen_names.add(raw)
                 seen_ids.add(identity)
                 actions.append({'line': line, 'id': identity, 'osm_name': raw,
@@ -113,6 +115,8 @@ def read_actions(path):
 
 def apply_actions(conn, schema, actions, match_by_name=False):
     schema.check_schema(conn)
+    if not schema.table_exists(conn, 'ic_jct_pricing_exclusions'):
+        raise CsvError('新しい状態に対応するDB移行が必要です。osm_name_csv_support.py --db 対象DB を実行してください。')
     results, errors = [], []
     for item in actions:
         conn.execute('SAVEPOINT csv_row')
@@ -127,7 +131,16 @@ def apply_actions(conn, schema, actions, match_by_name=False):
                     raise CsvError('UUIDが対象DBにありません。別DBへの反映時だけ--match-by-nameを指定できます。')
                 row = conn.execute('SELECT id,osm_name,status FROM not_found_ic_jct WHERE osm_name=?',
                                    (raw,)).fetchone()
-            if item['action'] == 'resolve':
+            if item['action'] == 'no_tariff':
+                schema.set_no_tariff(conn, schema.tariff_key, raw)
+                outcome = '料金表に存在しない'
+            elif item['action'] == 'reopen':
+                schema.clear_no_tariff(conn, schema.tariff_key, raw)
+                if row:
+                    conn.execute("UPDATE not_found_ic_jct SET status='open',master_id=NULL WHERE id=?", (row[0],))
+                schema.refresh_records(conn, schema.tariff_key)
+                outcome = 'reopened'
+            elif item['action'] == 'resolve':
                 known = schema.NameIndex(conn, schema.tariff_key).known
                 if canonical not in known:
                     raise CsvError('ic_jct_nameがtollsの正式名と完全一致しません。料金名称一覧を確認してください。')
@@ -145,6 +158,7 @@ def apply_actions(conn, schema, actions, match_by_name=False):
                 if index.resolve(raw)[0] is not None or conn.execute(
                         'SELECT 1 FROM ic_jct_master WHERE osm_name=?', (raw,)).fetchone():
                     raise CsvError('既に解決可能な名称です。ignoreで既存対応を削除することはできません。')
+                schema.clear_no_tariff(conn, schema.tariff_key, raw)
                 if row:
                     conn.execute("UPDATE not_found_ic_jct SET status='ignored',master_id=NULL WHERE id=?",
                                  (row[0],))

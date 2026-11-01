@@ -122,7 +122,7 @@ def registered_names(db_path: Path, names: list[str], *,
     except (sqlite3.Error,OSError,ValueError,ic_jct_names.NameMasterError) as exc:
         raise TollRatesError("IC/JCT名称マスターを読み込めません。") from exc
     requested_keys = {_key(resolved or name) for name,(resolved,reason) in requested.items()
-                      if reason not in {"ambiguous_alias","ambiguous_name"}}
+                      if reason not in {"ambiguous_alias","ambiguous_name","not_in_tariff"}}
     found_keys = set()
     try:
         with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as conn:
@@ -138,14 +138,14 @@ def registered_names(db_path: Path, names: list[str], *,
     except (sqlite3.Error, OSError, ValueError) as exc:
         raise TollRatesError("料金データベースのIC/JCT名を確認できません。") from exc
     return {name for name,(resolved,reason) in requested.items()
-            if reason not in {"ambiguous_alias","ambiguous_name"} and _key(resolved or name) in found_keys}
+            if reason not in {"ambiguous_alias","ambiguous_name","not_in_tariff"} and _key(resolved or name) in found_keys}
 
 
 def _lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
                 vehicle_type: str = "普通車", fare: str = "etc_toll",
                 allow_normal_fallback: bool = False,
                 route_no: int = 1,
-                route_names: list[str] | None = None) -> dict[tuple[str, str], LookupResult]:
+                route_names: list[str] | None = None, excluded_names=None) -> dict[tuple[str, str], LookupResult]:
     if fare not in {"etc_toll", "normal_toll"}:
         raise TollRatesError("料金区分の設定が不正です。")
     if not pairs:
@@ -354,6 +354,8 @@ def _lookup_many(db_path: Path, pairs: list[tuple[str, str]], *,
                     if len(node_names[middle]) != 1:
                         continue
                     name = next(iter(node_names[middle]))
+                    if name in (excluded_names or set()):
+                        continue
                     first = direct((pair[0], name)).quote
                     second = direct((name, pair[1])).quote
                     if first is None or second is None:
@@ -391,16 +393,17 @@ def lookup_many(db_path: Path, pairs: list[tuple[str,str]], *,
                 resolved,_=index.resolve(name)
                 return resolved if resolved is not None else name
             mapped=[(canonical(a),canonical(b)) for a,b in pairs]
-            mapped_route=[canonical(n) for n in route_names] if route_names is not None else None
+            mapped_route=[canonical(n) for n in route_names if n not in index.excluded_names] if route_names is not None else None
             # Never select a fare if the master explicitly maps an alias ambiguously.
             ambiguous={name for pair in pairs for name in pair
-                       if index.resolve(name)[1] in {"ambiguous_alias","ambiguous_name"}}
+                       if index.resolve(name)[1] in {"ambiguous_alias","ambiguous_name","not_in_tariff"}}
     except (sqlite3.Error,OSError,ValueError,ic_jct_names.NameMasterError) as exc:
         raise TollRatesError("IC/JCT名称マスターまたは料金DBを読み込めません。") from exc
     results=_lookup_many(db_path,mapped,vehicle_type=vehicle_type,fare=fare,
                          allow_normal_fallback=allow_normal_fallback,route_no=route_no,
-                         route_names=mapped_route)
-    return {pair: LookupResult(None,"ambiguous_names") if any(n in ambiguous for n in pair)
+                         route_names=mapped_route,excluded_names=index.excluded_names)
+    return {pair: LookupResult(None,"not_in_tariff") if any(n in index.excluded_names for n in pair)
+            else LookupResult(None,"ambiguous_names") if any(n in ambiguous for n in pair)
             else results[resolved] for pair,resolved in zip(pairs,mapped)}
 
 
