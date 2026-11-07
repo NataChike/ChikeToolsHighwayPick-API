@@ -31,20 +31,33 @@ _pending = asyncio.Semaphore(settings.osrm_max_pending_requests)
 
 
 async def bounded_calculation(callback):
-    acquired_pending = acquired_active = False
+    # 受付可能か
+    acquired_pending = False
+    # 実行可能か
+    acquired_active = False
     try:
         try:
+            # 時間内に受付枠を取得できた場合acquired_pendingをTrue
             await asyncio.wait_for(_pending.acquire(), settings.osrm_queue_timeout_seconds)
             acquired_pending = True
+
+            # 時間内に実行枠を取得できた場合acquired_activeをTrue
             await asyncio.wait_for(_active.acquire(), settings.osrm_queue_timeout_seconds)
             acquired_active = True
+        # 受付枠、実行枠のどちらかを時間内に取得できなかった場合のエラー処理
         except asyncio.TimeoutError:
             raise HTTPException(status_code=503, detail="経路計算中です。少し待って再試行してください。") from None
+
         try:
+            # 経路計算
             return await asyncio.wait_for(callback(), settings.osrm_calculation_timeout_seconds)
+
+        # 時間内に経路計算が終わらなかった場合のエラー処理
         except asyncio.TimeoutError:
             raise HTTPException(status_code=504, detail="経路計算の制限時間を超えました。") from None
+
     finally:
+        # 計算終了後に実行枠と受付枠を解放
         if acquired_active:
             _active.release()
         if acquired_pending:
@@ -66,30 +79,46 @@ class RouteService:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
 
     async def _calculate(self, req):
+        # 処理時間計測開始
         started = time.perf_counter()
+        # 時間保存用の辞書
         stages = {}
+        # 出発地座標がある場合は、そのままoriginに格納。
         if req.origin_lat is not None and req.origin_lng is not None:
             origin = (req.origin_lat, req.origin_lng)
+        # 出発地座標がない場合は、ジオコーディングを行いoriginに格納。
         else:
             geo = await geocoding.geocode(req.origin)
             origin = geo.coordinates
+        # 目的地座標がある場合は、そのままoriginに格納。
         if req.destination_lat is not None and req.destination_lng is not None:
             destination = (req.destination_lat, req.destination_lng)
+        # 目的地座標がない場合は、ジオコーディングを行いoriginに格納。
         else:
             geo = await geocoding.geocode(req.destination)
             destination = geo.coordinates
+        # ジオコーディングにかかった時間を保存
         stages["geocoding_s"] = round(time.perf_counter() - started, 3)
+
+        # 参考経路取得時間計測開始
         reference_started = time.perf_counter()
+        # 参考経路取得
         fastest = await reference_routes.get_reference_route(origin, destination)
+        # 参考経路取得にかかった時間を保存
         stages["reference_osrm_s"] = round(time.perf_counter() - reference_started, 3)
+
+        # IC/JCT一覧の取得時間計測開始
         extraction_started = time.perf_counter()
+        # 参考経路上のIC/JCTの一覧を取得
         raw = await extract_interchanges_along_route(fastest["geometry"])
         try:
             corridor = Corridor(fastest["geometry"], settings.osrm_corridor_radius_m)
         except (ValueError, IndexError, TypeError):
             raise OsrmError("参考経路の形状を読み込めません。", reason="reference_geometry") from None
-
+        # IC/JCT一覧の取得にかかった時間を保存
         stages["ic_extraction_s"] = round(time.perf_counter() - extraction_started, 3)
+
+
         name_started = time.perf_counter()
         name_stats = await highway_pricing.record_route_names(raw)
         stages["name_master_s"] = round(time.perf_counter() - name_started, 3)

@@ -4,6 +4,7 @@ import math
 import time
 from collections import Counter
 from dataclasses import asdict, dataclass
+from functools import cached_property
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -11,6 +12,7 @@ import httpx
 
 from app.config import settings
 from app.services import osrm_runtime
+from app.services.route_geometry import encode_polyline6
 
 
 class OsrmError(RuntimeError):
@@ -41,9 +43,14 @@ class Route:
     snapped: tuple[tuple[float, float], tuple[float, float]]
     has_uturn: bool
 
+    @cached_property
+    def geometry_polyline6(self):
+        return encode_polyline6(self.geometry)
+
     def segment(self, toll_yen=None):
         return dict(distance_km=round(self.distance_m / 1000, 3),
-                    duration_min=round(self.duration_s / 60, 3), toll_yen=toll_yen)
+                    duration_min=round(self.duration_s / 60, 3), toll_yen=toll_yen,
+                    geometry_polyline6=self.geometry_polyline6)
 
 
 def number(value):
