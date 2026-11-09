@@ -26,8 +26,10 @@ from app.services.osrm_routes import OsrmClient, OsrmError, gap_m
 logger = logging.getLogger("highway_route")
 # One active route calculation per process protects the Pi from quadratic fan-out.
 # Deploy with one worker; more workers multiply these limits.
-_active = asyncio.Semaphore(1)
-_pending = asyncio.Semaphore(settings.osrm_max_pending_requests)
+_active = asyncio.Semaphore(settings.osrm_max_active_requests)
+_pending = asyncio.Semaphore(
+    max(settings.osrm_max_active_requests, settings.osrm_max_pending_requests)
+)
 
 
 async def bounded_calculation(callback):

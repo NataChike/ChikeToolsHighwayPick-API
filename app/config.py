@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     osrm_cache_ttl_seconds: int = Field(default=604800, ge=1, le=2592000)
     osrm_cache_max_bytes: int = Field(default=67108864, ge=1048576, le=536870912)
     osrm_cache_max_entries: int = Field(default=2000, ge=1, le=100000)
+    osrm_max_active_requests: int = Field(default=1, ge=1, le=4)
     geocoding_local_timeout_seconds: float = Field(default=3.0, gt=0, le=10)
     abr_min_score: float = Field(default=1.0, ge=0, le=1)
     toll_rates_db_path: str = "data/highway_pick.db"
