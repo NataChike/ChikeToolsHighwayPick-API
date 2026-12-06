@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     osrm_max_pending_requests: int = Field(default=2, ge=1, le=32)
     osrm_queue_timeout_seconds: float = Field(default=5, gt=0, le=60)
     osrm_calculation_timeout_seconds: float = Field(default=300, gt=0, le=1800)
+    # OSRMの接続点データ
     osrm_access_points_path: str = "data/osrm_access_points.json"
     osrm_access_match_radius_m: float = Field(default=3000, gt=0, le=20000)
     osrm_endpoint_radius_m: float = Field(default=2, gt=0, le=50)

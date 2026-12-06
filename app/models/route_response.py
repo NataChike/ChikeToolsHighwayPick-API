@@ -16,8 +16,8 @@ class SearchSummary(BaseModel):
 class RouteResponse(BaseModel):
     origin: LatLng
     destination: LatLng
-    fastest_route_distance_km: float
-    fastest_route_duration_min: float
+    fastest_route_distance_km: float | None
+    fastest_route_duration_min: float | None
     fastest_route_toll_yen: int | None
     toll_estimation_note: str | None = None
     interchanges: list[Interchange]

@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 from uuid import uuid4
 import unicodedata
 
+from app.models.name_stats import NameStats
+
 NO_TARIFF = '料金表に存在しない'
 
 SCHEMA = '''
@@ -190,47 +192,98 @@ def refresh_records(conn,key):
         conn.execute('UPDATE not_found_ic_jct SET status=?,master_id=? WHERE id=?',(new_status,master_id,identity))
 
 
-def observe(conn, osm_names, key):
+def observe(conn, osm_names, key) -> NameStats:
     """Only unresolved names enter the queue; search never auto-creates a master."""
     check_schema(conn)
-    index=NameIndex(conn,key)
-    now=datetime.now(timezone.utc).isoformat(timespec='seconds')
-    stats={'observed':0,'new_names':0,'unresolved':0,'ambiguous':0,'ignored':0,'excluded_names':[]}
-    seen=set()
+    index = NameIndex(conn, key)
+    now = datetime.now(timezone.utc).isoformat(timespec='seconds')
+
+    stats = NameStats()
+    seen = set()
+
     for raw in osm_names:
-        if not isinstance(raw,str) or not raw.strip():
-            raise NameMasterError('経路上のOSM名は空でない文字列で指定してください。')
-        raw=raw.strip()
-        if raw in seen:continue
-        seen.add(raw);stats['observed']+=1
-        resolved,reason=index.resolve(raw)
-        old=conn.execute('SELECT id,status FROM not_found_ic_jct WHERE osm_name=?',(raw,)).fetchone()
-        if raw in index.excluded_names:
-            stats['excluded_names'].append(raw)
-            if old:
-                conn.execute('UPDATE not_found_ic_jct SET last_seen=?,occurrences=occurrences+1,status=?,master_id=NULL WHERE id=?',
-                             (now,NO_TARIFF,old[0]))
-            else:
-                conn.execute('INSERT INTO not_found_ic_jct(id,osm_name,first_seen,last_seen,occurrences,status) VALUES(?,?,?,?,1,?)',
-                             (str(uuid4()),raw,now,now,NO_TARIFF))
-                stats['new_names']+=1
+        if not isinstance(raw, str) or not raw.strip():
+            raise NameMasterError(
+                '経路上のOSM名は空でない文字列で指定してください。'
+            )
+
+        raw = raw.strip()
+
+        if raw in seen:
             continue
+
+        seen.add(raw)
+        stats.observed += 1
+
+        resolved, reason = index.resolve(raw)
+
+        old = conn.execute(
+            'SELECT id,status FROM not_found_ic_jct WHERE osm_name=?',
+            (raw,)
+        ).fetchone()
+
+        if raw in index.excluded_names:
+            stats.excluded_names.append(raw)
+
+            if old:
+                conn.execute(
+                    'UPDATE not_found_ic_jct '
+                    'SET last_seen=?,occurrences=occurrences+1,status=?,master_id=NULL '
+                    'WHERE id=?',
+                    (now, NO_TARIFF, old[0])
+                )
+            else:
+                conn.execute(
+                    'INSERT INTO not_found_ic_jct '
+                    '(id,osm_name,first_seen,last_seen,occurrences,status) '
+                    'VALUES(?,?,?,?,1,?)',
+                    (str(uuid4()), raw, now, now, NO_TARIFF)
+                )
+                stats.new_names += 1
+
+            continue
+
         if resolved is not None:
             if old:
-                conn.execute("UPDATE not_found_ic_jct SET last_seen=?,occurrences=occurrences+1,status='resolved',master_id=? WHERE id=?",
-                             (now,index.master_id(raw,resolved),old[0]))
+                conn.execute(
+                    "UPDATE not_found_ic_jct "
+                    "SET last_seen=?,occurrences=occurrences+1,status='resolved',master_id=? "
+                    "WHERE id=?",
+                    (now, index.master_id(raw, resolved), old[0])
+                )
             continue
-        if old and old[1]=='ignored':
-            conn.execute('UPDATE not_found_ic_jct SET last_seen=?,occurrences=occurrences+1 WHERE id=?',(now,old[0]))
-            stats['ignored']+=1
+
+        if old and old[1] == 'ignored':
+            conn.execute(
+                'UPDATE not_found_ic_jct '
+                'SET last_seen=?,occurrences=occurrences+1 WHERE id=?',
+                (now, old[0])
+            )
+            stats.ignored += 1
             continue
-        stats['unresolved']+=1;stats['ambiguous']+=reason in {'ambiguous_alias','ambiguous_name'}
+
+        stats.unresolved += 1
+        stats.ambiguous += reason in {
+            'ambiguous_alias',
+            'ambiguous_name'
+        }
+
         if old:
-            conn.execute("UPDATE not_found_ic_jct SET last_seen=?,occurrences=occurrences+1,status='open',master_id=NULL WHERE id=?",(now,old[0]))
+            conn.execute(
+                "UPDATE not_found_ic_jct "
+                "SET last_seen=?,occurrences=occurrences+1,status='open',master_id=NULL "
+                "WHERE id=?",
+                (now, old[0])
+            )
         else:
-            conn.execute('INSERT INTO not_found_ic_jct(id,osm_name,first_seen,last_seen,occurrences,status) '
-                         "VALUES(?,?,?,?,1,'open')",(str(uuid4()),raw,now,now))
-            stats['new_names']+=1
+            conn.execute(
+                'INSERT INTO not_found_ic_jct '
+                '(id,osm_name,first_seen,last_seen,occurrences,status) '
+                "VALUES(?,?,?,?,1,'open')",
+                (str(uuid4()), raw, now, now)
+            )
+            stats.new_names += 1
+
     return stats
 
 

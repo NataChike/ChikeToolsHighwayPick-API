@@ -4,7 +4,9 @@ from typing import Literal
 SearchLevel = Literal['fast', 'standard', 'detailed', 'all']
 LEVEL_LABELS = {'fast': '速さ優先', 'standard': '標準', 'detailed': '詳しく', 'all': 'すべて比較'}
 
-
+# ========================================
+# 検索レベルを基に検索対象のICを絞る
+# ========================================
 def select_endpoint_indices(count, level, entrance_indices, exit_indices):
     if level not in LEVEL_LABELS:
         raise ValueError('未対応の検索の詳しさです。')

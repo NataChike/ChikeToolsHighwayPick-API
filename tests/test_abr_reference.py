@@ -1,10 +1,9 @@
-import asyncio
 import unittest
 from unittest.mock import patch, AsyncMock
 import httpx
 from pydantic import ValidationError
 from app.config import settings
-from app.services import geocoding, reference_routes
+from app.services import geocoding, reference_route_provider
 from app.services.osrm_routes import OsrmClient, OsrmError, _base_url
 from app.services.osm_junctions import _extract_interchanges_along_route
 from app.models.route_request import RouteRequest
@@ -86,7 +85,7 @@ class ReferenceTests(unittest.IsolatedAsyncioTestCase):
             kw['transport']=httpx.MockTransport(handler)
             return original(**kw)
         with patch('app.services.osrm_routes.httpx.AsyncClient',side_effect=client):
-            result=await reference_routes.get_reference_route((35.71,139.85),(35.72,139.86))
+            result=await reference_route_provider.get_reference_route((35.71,139.85),(35.72,139.86))
         self.assertEqual(result['distance_km'],1)
         self.assertEqual(result['duration_min'],2)
         self.assertEqual(result['geometry'],((35.71,139.85),(35.72,139.86)))
@@ -97,7 +96,7 @@ class ReferenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_route_never_uses_another_graph(self):
         with patch.object(OsrmClient,'route',AsyncMock(return_value=None)) as route:
             with self.assertRaises(OsrmError) as error:
-                await reference_routes.get_reference_route((35.71,139.85),(35.72,139.86))
+                await reference_route_provider.get_reference_route((35.71,139.85),(35.72,139.86))
         self.assertEqual(error.exception.status_code,404)
         self.assertEqual(route.await_count,1)
         self.assertEqual(route.call_args.args[0],'reference')

@@ -42,14 +42,14 @@ def database():
 
 def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
-                                     separators=(',', ':')).encode()).hexdigest()
+                separators=(',', ':')).encode()).hexdigest()
 
 
 def cache_get(key):
     try:
         with database() as conn:
             row = conn.execute('SELECT payload FROM route_cache WHERE key=? AND expires>?',
-                               (key, time.time())).fetchone()
+                (key, time.time())).fetchone()
         if row:
             return json.loads(zlib.decompress(row[0]))
     except (OSError, sqlite3.Error, ValueError, zlib.error):
@@ -66,7 +66,7 @@ def cache_put(key, payload):
         with database() as conn:
             conn.execute('DELETE FROM route_cache WHERE expires<=?', (now,))
             conn.execute('INSERT OR REPLACE INTO route_cache VALUES (?,?,?,?)',
-                         (key, now + settings.osrm_cache_ttl_seconds, now, blob))
+                (key, now + settings.osrm_cache_ttl_seconds, now, blob))
             sizes = conn.execute('SELECT key,length(payload) FROM route_cache ORDER BY created DESC').fetchall()
             total = 0
             remove = []
@@ -91,7 +91,7 @@ def record_access(name, anchor, role, reason, catalog_version, *, status="open",
         with database() as conn:
             if reason is None:
                 conn.execute("UPDATE access_issues SET status='resolved',catalog_version=? WHERE key=?",
-                             (catalog_version, identity))
+                    (catalog_version, identity))
             else:
                 conn.execute('''INSERT INTO access_issues
                     (key,name,lat,lng,role,reason,first_seen,last_seen,occurrences,status,catalog_version,note)

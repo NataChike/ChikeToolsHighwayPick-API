@@ -84,16 +84,21 @@ def catalogue_data():
 def catalogue_junctions():
     return catalogue_data()["junctions"]
 
-
+# ========================================
+# IC一覧の名前を基に接続点を取得
+# ========================================
 def resolve_interchange(name, *, anchor=None):
     registry = catalogue_data()["registry"]
-    # OSM permits semicolon-separated names. Resolve components conservatively;
-    # never guess a fuzzy match or mix two distinct nearby interchanges.
     records = []
+    # IC名の整理　例）東京IC;東京インターチェンジ→東京IC, 東京インターチェンジ
     for candidate in [name, *re.split(r"[;；]", name)]:
+        # 整理されたIC名をKeyとし、レジストリを検索
         for record in registry.get(_key(candidate), []):
+            # レジストリからヒットしたレコードを追加（重複排除しながら）
             if not any(record is prior for prior in records):
                 records.append(record)
+
+    # 名前に対応するICが接続点データになかった場合は、空の接続点と理由を返す。
     empty = {"entrances": (), "exits": ()}
     if not records:
         return empty, "name_not_found"
@@ -111,6 +116,8 @@ def resolve_interchange(name, *, anchor=None):
         chosen = ranked[0][2]
     return {field: chosen[field] for field in ("entrances", "exits")}, None
 
-
+# ========================================
+# IC一覧の名前を基に接続点を取得
+# ========================================
 def for_interchange(name, *, anchor=None):
     return resolve_interchange(name, anchor=anchor)[0]

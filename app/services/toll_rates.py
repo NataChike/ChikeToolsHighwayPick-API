@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from app.models.name_stats import NameStats
 from app.services import ic_jct_names
 
 
@@ -407,13 +408,13 @@ def lookup_many(db_path: Path, pairs: list[tuple[str,str]], *,
             else results[resolved] for pair,resolved in zip(pairs,mapped)}
 
 
-def record_route_names(db_path: Path, observations):
+def record_route_names(db_path: Path, observations) -> NameStats:
     try:
         with closing(sqlite3.connect(db_path.resolve().as_uri()+"?mode=rw",uri=True,timeout=3)) as conn:
             conn.execute("PRAGMA foreign_keys=ON")
             conn.execute("BEGIN IMMEDIATE")
             try:
-                stats=ic_jct_names.observe(conn,observations,_key)
+                stats: NameStats =ic_jct_names.observe(conn,observations,_key)
                 conn.commit()
                 return stats
             except BaseException:

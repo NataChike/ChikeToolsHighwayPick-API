@@ -3,6 +3,7 @@ import asyncio
 from pathlib import Path
 
 from app.config import settings
+from app.models.name_stats import NameStats
 from app.services import toll_rates
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -20,7 +21,7 @@ async def get_quotes(interchanges, pairs, *, route_names):
 
 def pricing_note(quote):
     notes = ["距離・時間は自前OSRM（渋滞反映なし）、料金はローカルDBです。",
-             "一般道と高速の接続点をまたぐ右左折制限は別途確認が必要です。"]
+        "一般道と高速の接続点をまたぐ右左折制限は別途確認が必要です。"]
     if quote.normal_fare:
         notes.append("通常料金を表示しています。")
     if quote.via_names:
@@ -28,7 +29,7 @@ def pricing_note(quote):
     return "".join(notes)
 
 
-async def record_route_names(interchanges):
-    observations=[ic["name"] for ic in interchanges]
+async def record_route_names(ic_jct_list) -> NameStats:
+    observations=[ic_jct.name for ic_jct in ic_jct_list]
     return await asyncio.to_thread(toll_rates.record_route_names,
-                                  BACKEND_ROOT / settings.toll_rates_db_path, observations)
+        BACKEND_ROOT / settings.toll_rates_db_path, observations)

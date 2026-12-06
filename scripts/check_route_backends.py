@@ -2,7 +2,7 @@
 import argparse
 import asyncio
 from app.services.geocoding import geocode
-from app.services.reference_routes import get_reference_route
+from app.services.reference_route_provider import get_reference_route
 
 
 async def check(address):

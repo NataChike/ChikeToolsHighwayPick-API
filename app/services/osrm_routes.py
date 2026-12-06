@@ -4,15 +4,15 @@ import math
 import time
 from collections import Counter
 from dataclasses import asdict, dataclass
-from functools import cached_property
 from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
 
 from app.config import settings
+from app.models.osrm_route import OsrmRoute
 from app.services import osrm_runtime
-from app.services.route_geometry import encode_polyline6
+
 
 
 class OsrmError(RuntimeError):
@@ -33,24 +33,6 @@ class Endpoint:
     @property
     def coordinates(self):
         return self.lat, self.lng
-
-
-@dataclass(frozen=True)
-class Route:
-    distance_m: float
-    duration_s: float
-    geometry: tuple[tuple[float, float], ...]
-    snapped: tuple[tuple[float, float], tuple[float, float]]
-    has_uturn: bool
-
-    @cached_property
-    def geometry_polyline6(self):
-        return encode_polyline6(self.geometry)
-
-    def segment(self, toll_yen=None):
-        return dict(distance_km=round(self.distance_m / 1000, 3),
-                    duration_min=round(self.duration_s / 60, 3), toll_yen=toll_yen,
-                    geometry_polyline6=self.geometry_polyline6)
 
 
 def number(value):
@@ -126,7 +108,7 @@ class OsrmClient:
         destination = coordinates(*destination)
         radiuses = radiuses or (settings.osrm_endpoint_radius_m,) * 2
         params = dict(overview="full", geometries="geojson", steps="true",
-                      generate_hints="false", radiuses=";".join(str(r) for r in radiuses))
+                    generate_hints="false", radiuses=";".join(str(r) for r in radiuses))
         if any(b is not None for b in bearings):
             params["bearings"] = ";".join(f"{b[0]},{b[1]}" if b else "" for b in bearings)
         path = ";".join(f"{lng:.7f},{lat:.7f}" for lat, lng in (origin, destination))
@@ -140,7 +122,7 @@ class OsrmClient:
             cached = osrm_runtime.cache_get(cache_key)
             if cached is not None:
                 try:
-                    result = Route(number(cached["distance_m"]), number(cached["duration_s"]),
+                    result = OsrmRoute(number(cached["distance_m"]), number(cached["duration_s"]),
                                    tuple(coordinates(*p) for p in cached["geometry"]),
                                    tuple(coordinates(*p) for p in cached["snapped"]),
                                    bool(cached["has_uturn"]))
@@ -190,7 +172,7 @@ class OsrmClient:
                 raise ValueError("geometry does not match waypoints")
             uturn = any(step.get("maneuver", {}).get("modifier") == "uturn"
                         for leg in raw.get("legs", []) for step in leg.get("steps", []))
-            result = Route(distance, duration, points, tuple(snapped), uturn)
+            result = OsrmRoute(distance, duration, points, tuple(snapped), uturn)
             if cache_key:
                 osrm_runtime.cache_put(cache_key, asdict(result))
             return result

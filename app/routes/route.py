@@ -13,6 +13,8 @@ service = RouteService()
 
 @router.post(
     "/",
+    summary="ルート出力API",
+    description="ルート情報（料金・距離・時間）一覧を出力する",
     response_model=RouteResponse,
     dependencies=[Depends(check_rate_limit)],
 )
