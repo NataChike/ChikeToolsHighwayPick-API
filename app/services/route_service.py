@@ -255,7 +255,7 @@ class RouteService:
 
         logger.info("IC/JCT name master: %s", name_stats)
 
-        excluded_names = set(name_stats.get("excluded_names", []))
+        excluded_names = set(name_stats.excluded_names)
 
         # 料金候補から除外された名前を取り除く
         pricing_raw = [
