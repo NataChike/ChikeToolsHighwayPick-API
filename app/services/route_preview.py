@@ -133,7 +133,7 @@ async def build_preview(client, *, origin, destination, fastest, endpoints, elig
         for i, j in eligible:
             entry, ep = endpoints[i]
             exit_, xp = endpoints[j]
-            name_pair = (entry["name"], exit_["name"])
+            name_pair = (entry.name, exit_.name)
             quote = quotes[name_pair].quote
             candidates = []
             for a in ep["entrances"]:

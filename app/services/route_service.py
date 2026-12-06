@@ -701,8 +701,8 @@ class RouteService:
             )
 
         return CoursePattern(
-            entry=entry["name"],
-            exit=exit_["name"],
+            entry=entry.name,
+            exit=exit_.name,
             entry_lat=ep.lat,
             entry_lng=ep.lng,
             exit_lat=xp.lat,
