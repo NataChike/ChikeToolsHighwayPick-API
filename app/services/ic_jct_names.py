@@ -198,7 +198,14 @@ def observe(conn, osm_names, key) -> NameStats:
     index = NameIndex(conn, key)
     now = datetime.now(timezone.utc).isoformat(timespec='seconds')
 
-    stats = NameStats()
+    stats = NameStats(
+        observed=0,
+        new_names=0,
+        unresolved=0,
+        ambiguous=0,
+        ignored=0,
+        excluded_names=[],
+    )
     seen = set()
 
     for raw in osm_names:
