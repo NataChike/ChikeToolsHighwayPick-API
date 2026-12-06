@@ -10,7 +10,10 @@ BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
 
 async def get_quotes(interchanges, pairs, *, route_names):
-    names = [(interchanges[i]["name"], interchanges[j]["name"]) for i, j in pairs]
+    names = [
+        (interchanges[i].name, interchanges[j].name)
+        for i, j in pairs
+    ]
     return await asyncio.to_thread(
         toll_rates.lookup_many, BACKEND_ROOT / settings.toll_rates_db_path, names,
         vehicle_type=settings.toll_rates_vehicle_type, fare=settings.toll_rates_fare,
