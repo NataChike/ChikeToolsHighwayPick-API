@@ -260,7 +260,7 @@ class RouteService:
         # 料金候補から除外された名前を取り除く
         pricing_raw = [
             ic for ic in raw
-            if ic["name"] not in excluded_names
+            if ic.name not in excluded_names
         ]
 
         if excluded_names:
@@ -298,7 +298,7 @@ class RouteService:
         # 接続点を検索する対象はICのみ
         ic_rows = [
             ic for ic in pricing_raw
-            if ic["type"] == "IC"
+            if ic.type == "IC"
         ]
 
         for index, ic in enumerate(ic_rows):
@@ -307,7 +307,7 @@ class RouteService:
             )
 
             anchor = (
-                (ic["anchor_lat"], ic["anchor_lng"])
+                (ic.anchor_lat, ic.anchor_lng)
                 if has_anchor
                 else None
             )
@@ -315,11 +315,11 @@ class RouteService:
             # IC名とanchorを使って入口・出口の接続点を取得
             if anchor is not None:
                 points = for_interchange(
-                    ic["name"],
+                    ic.name,
                     anchor=anchor,
                 )
             else:
-                points = for_interchange(ic["name"])
+                points = for_interchange(ic.name)
 
             # ICの順序に応じて確認・記録が必要な役割を決定
             # 最初のIC：入口
@@ -337,14 +337,14 @@ class RouteService:
                 # 接続点がない場合、その理由を記録
                 if not points[role]:
                     _, lookup_reason = resolve_interchange(
-                        ic["name"],
+                        ic.name,
                         anchor=anchor,
                     )
                     reason = lookup_reason or f"missing_{role}"
 
                 # 接続点が存在する場合は、既存の問題をresolvedにする
                 record_access(
-                    ic["name"],
+                    ic.name,
                     anchor,
                     role,
                     reason,
@@ -353,7 +353,7 @@ class RouteService:
 
             # 入口・出口の両方がないICは除外
             if not points["entrances"] and not points["exits"]:
-                missing.append(ic["name"])
+                missing.append(ic.name)
                 continue
 
             endpoints.append((ic, points))
@@ -459,7 +459,7 @@ class RouteService:
             interchanges,
             pairs,
             route_names=[
-                ic["name"] for ic in pricing_raw
+                ic.name for ic in pricing_raw
             ],
         )
 
@@ -989,13 +989,13 @@ class RouteService:
 
             display.append(
                 Interchange(
-                    name=ic["name"],
+                    name=ic.name,
                     entrance_lat=entrance_point.lat,
                     entrance_lng=entrance_point.lng,
                     exit_lat=exit_point.lat,
                     exit_lng=exit_point.lng,
-                    type=ic["type"],
-                    order=ic["order"],
+                    type=ic.type,
+                    order=ic.order,
                 )
             )
         if patterns:
