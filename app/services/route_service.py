@@ -303,7 +303,8 @@ class RouteService:
 
         for index, ic in enumerate(ic_rows):
             has_anchor = (
-                "anchor_lat" in ic and "anchor_lng" in ic
+                ic.anchor_lat is not None
+                and ic.anchor_lng is not None
             )
 
             anchor = (
