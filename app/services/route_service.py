@@ -759,8 +759,8 @@ class RouteService:
         if size > settings.osrm_max_endpoint_combinations:
             logger.warning(
                 "Endpoint combination limit entry=%s exit=%s combinations=%d",
-                entry["name"],
-                exit_["name"],
+                entry.name,
+                exit_.name,
                 size,
             )
             return None, "接続点組合せ上限"
@@ -821,8 +821,8 @@ class RouteService:
             for i, j in pairs:
                 quote_result = quotes.get(
                     (
-                        endpoints[i][0]["name"],
-                        endpoints[j][0]["name"],
+                        endpoints[i][0].name,
+                        endpoints[j][0].name,
                     )
                 )
 
@@ -864,7 +864,7 @@ class RouteService:
                 exit_, exit_points = endpoints[j]
 
                 result = quotes.get(
-                    (entry["name"], exit_["name"])
+                    (entry.name, exit_.name)
                 )
                 quote = result.quote if result else None
 
