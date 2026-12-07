@@ -4,7 +4,7 @@ from app.models.osrm_route import OsrmRoute
 from app.services.osrm_routes import OsrmClient, OsrmError
 
 
-async def get_reference_route(origin, destination) -> ReferenceRoute:
+async def get_reference_route(origin: tuple[float, float], destination: tuple[float, float]) -> ReferenceRoute:
     async with OsrmClient() as client:
         route: OsrmRoute = await client.route(
             'reference',

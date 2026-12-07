@@ -19,8 +19,9 @@ from app.models.pricing_candidates import PricingCandidates
 from app.models.route_ic_jct import RouteIcJct
 from app.models.route_response import RouteResponse
 from app.models.segment_result import SegmentResult
+from app.services.api_quota_manager import can_call_api
 from app.services.search_scope import LEVEL_LABELS, select_endpoint_indices, directional_pair_count
-from app.services import reference_route_provider, geocoding, highway_pricing, toll_rates
+from app.services import google_routes, reference_route_provider, geocoding, highway_pricing, toll_rates
 from app.services.osm_junctions import JunctionsDataNotFoundError, extract_ic_jct_list_along_route
 from app.services.osrm_access import for_interchange, resolve_interchange
 from app.services.osrm_runtime import record_access
@@ -201,10 +202,16 @@ class RouteService:
     async def _get_reference_data(self, origin, destination, stages) -> ReferenceData:
         reference_started = time.perf_counter()
 
-        # 出発地から目的地までの最速経路(OSRMで検索)
-        reference_route: ReferenceRoute = await reference_route_provider.get_reference_route(
-            origin, destination
-        )
+        # 出発地から目的地までの最速経路取得
+        # GoogleAPIが既定の数値呼び出されたらOSRMに切り替え。
+        if not can_call_api():
+            reference_route: ReferenceRoute = await reference_route_provider.get_reference_route(
+                origin, destination
+            )
+        else:
+            reference_route: ReferenceRoute = await google_routes.get_reference_route(
+                origin, destination
+            )
 
         stages["reference_osrm_s"] = round(
             time.perf_counter() - reference_started, 3
