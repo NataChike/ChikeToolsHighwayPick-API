@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     # google apiのコール上限（無料枠）
     max_api_calls: int = 10000
     google_routes_url: str = "https://routes.googleapis.com/directions/v2:computeRoutes"
+    google_maps_api_key: str
 
 
 settings = Settings()

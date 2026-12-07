@@ -30,7 +30,7 @@ async def _compute_routes(
     }
     headers = {
         "Content-Type": "application/json",
-        "X-Goog-Api-Key": settings.GOOGLE_MAPS_API_KEY,
+        "X-Goog-Api-Key": settings.google_maps_api_key,
         # 必要なフィールドだけ指定してレスポンスサイズと課金SKUを抑える
         "X-Goog-FieldMask": ",".join(
             [
