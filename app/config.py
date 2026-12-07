@@ -70,8 +70,8 @@ class Settings(BaseSettings):
     rate_limit_window_seconds: int = 600  # 10分間
 
     # google apiのコール上限（無料枠）
-    max_api_calls = 10000
-    google_routes_url = "https://routes.googleapis.com/directions/v2:computeRoutes"
+    max_api_calls: int = 10000
+    google_routes_url: str = "https://routes.googleapis.com/directions/v2:computeRoutes"
 
 
 settings = Settings()
