@@ -1,5 +1,5 @@
 import logging
-
+import polyline
 import httpx
 
 from app.config import settings
@@ -61,8 +61,13 @@ async def get_reference_route(origin: tuple[float, float], destination: tuple[fl
     戻り値: {distance_km, duration_min, encoded_polyline}
     """
     route = await _compute_routes(origin, destination, avoid_highways=False)
+
+    # encodedPolylineを緯度・経度の配列にデコード
+    encoded = route["polyline"]["encodedPolyline"]
+    decoded_geometry = polyline.decode(encoded)
+
     return ReferenceRoute(
         distance_km=round(route["distanceMeters"] / 1000, 1),
         duration_min=_duration_to_min(route["duration"]),
-        geometry=route["polyline"]["encodedPolyline"],
+        geometry=decoded_geometry,
     )
