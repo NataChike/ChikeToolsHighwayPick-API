@@ -38,7 +38,7 @@ class MasterTests(unittest.TestCase):
     def listings(self):
         with sqlite3.connect(self.path) as c:return names.list_observations(c,toll_rates._key)
     def cli(self,*args):
-        from scripts.ic_jct_master import main
+        from scripts.initializa.ic_jct_master import main
         with contextlib.redirect_stdout(io.StringIO()):main(['--db',str(self.path),*args])
 
     def test_master_has_exactly_three_columns(self):

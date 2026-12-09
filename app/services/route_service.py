@@ -1008,7 +1008,17 @@ class RouteService:
             )
         if patterns:
             fastest_pattern = min(patterns, key=lambda p: p.total_duration_min)
+            fastest_route_distance_km = fastest_pattern.total_distance_km
+            fastest_route_duration_min = fastest_pattern.total_duration_min
+            fastest_route_toll_yen = fastest_pattern.total_toll_yen
+        else:
+            fastest_route_distance_km = None
+            fastest_route_duration_min = None
+            fastest_route_toll_yen = None
 
+            notices.append(
+                "条件に合う経路候補が見つかりませんでした。"
+            )
         return RouteResponse(
             origin=LatLng(
                 lat=origin[0],
@@ -1018,9 +1028,9 @@ class RouteService:
                 lat=destination[0],
                 lng=destination[1],
             ),
-            fastest_route_distance_km=fastest_pattern.total_distance_km,
-            fastest_route_duration_min=fastest_pattern.total_duration_min,
-            fastest_route_toll_yen=fastest_pattern.total_toll_yen,
+            fastest_route_distance_km=fastest_route_distance_km,
+            fastest_route_duration_min=fastest_route_duration_min,
+            fastest_route_toll_yen=fastest_route_toll_yen,
             toll_estimation_note="".join(notices),
             search_level=req.search_level,
             search_summary=search_summary,
