@@ -50,7 +50,7 @@ class GeocodingService:
                 status_code=exc.status_code,
                 detail=str(exc),
             ) from None
-
+    @staticmethod
     def _coordinates(lat, lng) -> tuple[float, float]:
         if isinstance(lat, bool) or isinstance(lng, bool):
             raise ValueError("Invalid coordinates")
@@ -171,6 +171,7 @@ class GeocodingService:
             # Keep the requested user message on both no-match and backend failure paths.
             raise GeocodingError(NOT_FOUND_MESSAGE, status_code=503 if failures else 422)
 
+    @staticmethod
     def normalize_address(address: str) -> str:
         """ハイフン区切りの番地を日本語ベース（〇丁目〇番〇号など）に変換"""
         def replace(match):
