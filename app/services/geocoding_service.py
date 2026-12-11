@@ -139,7 +139,12 @@ class GeocodingService:
     async def geocode(self, lat, lng, address: str) -> list[GeocodingResult]:
         """座標が指定されていれば使用し、なければ住所をジオコーディングする。"""
         if lat is not None and lng is not None:
-            return [GeocodingResult(lat, lng,"")]
+            return [
+                GeocodingResult(
+                    coordinates=(lat, lng),
+                    address=""
+                )
+            ]
         else:
             original_address = address.strip()
             if not original_address:
