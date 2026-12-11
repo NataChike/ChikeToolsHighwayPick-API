@@ -8,7 +8,7 @@ from app.services.rate_limiter import check_rate_limit
 
 router = APIRouter(
     prefix="/api/highway-pick/geocoding",
-    tags=["route"]
+    tags=["geocoding"]
 )
 service = GeocodingService()
 
