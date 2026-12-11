@@ -36,8 +36,8 @@ class GeocodingError(RuntimeError):
 class GeocodingService:
     async def geocoding(self, req):
         try:
-            origin_results: list[GeocodingResult] = self.geocode(self, req.origin_lat, req.origin_lng, req.origin)
-            destination_results: list[GeocodingResult] = self.geocode(self, req.destination_lat, req.destination_lng, req.destination)
+            origin_results: list[GeocodingResult] = self.geocode(req.origin_lat, req.origin_lng, req.origin)
+            destination_results: list[GeocodingResult] = self.geocode(req.destination_lat, req.destination_lng, req.destination)
 
             return GeocodingResponse(
                 origin_results=origin_results,
