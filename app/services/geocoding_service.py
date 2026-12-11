@@ -106,13 +106,27 @@ class GeocodingService:
             if not isinstance(item, dict):
                 continue
             try:
-                if item.get("address", {}).get("country_code", "").lower() != "jp":
+                address_data = item.get("address") or {}
+                if address_data.get("country_code", "").lower() != "jp":
                     continue
                 coordinates = self._coordinates(item["lat"], item["lon"])
+                address = "".join(
+                    str(address_data.get(key, ""))
+                    for key in (
+                        "state",
+                        "city",
+                        "town",
+                        "village",
+                        "suburb",
+                        "city_district",
+                        "road",
+                        "house_number",
+                    )
+                )
                 results.append(
                     GeocodingResult(
                         coordinates=coordinates,
-                        address=str(item["city"])+str(item["village"])+str(item["town"])
+                        address=address
                     )
                 )
 
