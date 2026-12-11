@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.routes import route, osrm
+from app.routes import route, osrm, geocoding
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -22,6 +22,7 @@ app.add_middleware(
 
 app.include_router(route.router)
 app.include_router(osrm.router)
+app.include_router(geocoding.router)
 
 
 @app.get("/health")
