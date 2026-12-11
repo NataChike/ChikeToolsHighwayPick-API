@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch, AsyncMock
 import httpx
 from fastapi.testclient import TestClient
-from app.services import geocoding
+from app.services import geocoding_service
 from app.config import settings
 
 MESSAGE='施設名、住所がヒットしませんでした。住所の番地を無くすなどして、より抽象的なキーワードで再度検索してみてください。'
@@ -27,8 +27,8 @@ class FallbackTests(unittest.IsolatedAsyncioTestCase):
             kw['transport']=httpx.MockTransport(handler)
             return original(**kw)
         with patch('app.services.geocoding.httpx.AsyncClient',side_effect=client):
-            try:result=await geocoding.geocode(query)
-            except geocoding.GeocodingError as exc: result=exc
+            try:result=await geocoding_service.geocode(query)
+            except geocoding_service.GeocodingError as exc: result=exc
         return result,seen
 
     async def test_station_fallback_order_and_parameters(self):
@@ -73,7 +73,7 @@ class FallbackTests(unittest.IsolatedAsyncioTestCase):
                     [dict(STATION[0],lat='nan')],[dict(STATION[0],lon=999)],
                     [dict(STATION[0],lat=True)],['invalid']]:
             result,_=await self.run_lookup({'features':[]},nom)
-            self.assertIsInstance(result,geocoding.GeocodingError)
+            self.assertIsInstance(result,geocoding_service.GeocodingError)
 
     async def test_less_specific_address_results_are_supported(self):
         result,_=await self.run_lookup({'features':[]},[dict(STATION[0],name='丸の内',**{'class':'place','type':'suburb'})])

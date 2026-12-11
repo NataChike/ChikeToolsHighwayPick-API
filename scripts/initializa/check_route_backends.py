@@ -1,7 +1,7 @@
 """Check the new ABR and reference OSRM before switching the running API."""
 import argparse
 import asyncio
-from app.services.geocoding import geocode
+from app.services.geocoding_service import geocode
 from app.services.reference_route_provider import get_reference_route
 
 

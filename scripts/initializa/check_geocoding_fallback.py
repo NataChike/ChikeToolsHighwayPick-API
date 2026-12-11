@@ -1,7 +1,7 @@
 """Validate self-hosted Nominatim and the full ABR -> Nominatim lookup chain."""
 import argparse
 import asyncio
-from app.services.geocoding import geocode, _nominatim_geocode
+from app.services.geocoding_service import geocode, _nominatim_geocode
 
 
 async def check(queries):

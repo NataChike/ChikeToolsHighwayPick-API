@@ -3,7 +3,7 @@ from unittest.mock import patch, AsyncMock
 import httpx
 from pydantic import ValidationError
 from app.config import settings
-from app.services import geocoding, reference_route_provider
+from app.services import geocoding_service, reference_route_provider
 from app.services.osrm_routes import OsrmClient, OsrmError, _base_url
 from app.services.osm_junctions import _extract_interchanges_along_route
 from app.models.route_request import RouteRequest
@@ -30,8 +30,8 @@ class AbrTests(unittest.IsolatedAsyncioTestCase):
             kw['transport']=httpx.MockTransport(handler)
             return original(**kw)
         with patch('app.services.geocoding.httpx.AsyncClient',side_effect=client):
-            try: value=await geocoding.geocode('東京都千代田区丸の内1-9-1')
-            except geocoding.GeocodingError as exc: value=exc
+            try: value=await geocoding_service.geocode('東京都千代田区丸の内1-9-1')
+            except geocoding_service.GeocodingError as exc: value=exc
         return value, requests
 
     async def test_abr_only_and_address_normalization(self):
@@ -46,7 +46,7 @@ class AbrTests(unittest.IsolatedAsyncioTestCase):
         for response in [feature(level='town'), feature(score=.5), feature(unmatched='小岩駅'),
                          {'features':[]}, {'features':[{},{}]}, {'features':[{}]}]:
             result,requests=await self.request(response)
-            self.assertIsInstance(result,geocoding.GeocodingError)
+            self.assertIsInstance(result,geocoding_service.GeocodingError)
             self.assertEqual(len(requests),2)
 
     async def test_actual_abr_array_unmatched_format(self):
@@ -55,7 +55,7 @@ class AbrTests(unittest.IsolatedAsyncioTestCase):
         data['features'][0]['properties']['matched_address']='東京都千代田区丸の内一丁目9'
         data['features'][0]['geometry']['coordinates']=[139.767242,35.681252]
         result,requests=await self.request(data)
-        self.assertIsInstance(result,geocoding.GeocodingError)
+        self.assertIsInstance(result,geocoding_service.GeocodingError)
         self.assertEqual(len(requests),2)
         data['features'][0]['properties']['unmatched_address']=[]
         result,requests=await self.request(data)
@@ -64,11 +64,11 @@ class AbrTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_connection_error_attempts_nominatim(self):
         value,requests=await self.request(error=httpx.ConnectError('offline'))
-        self.assertIsInstance(value,geocoding.GeocodingError)
+        self.assertIsInstance(value,geocoding_service.GeocodingError)
         self.assertEqual(len(requests),2)
 
     async def test_blank_address(self):
-        with self.assertRaises(geocoding.GeocodingError): await geocoding.geocode('  ')
+        with self.assertRaises(geocoding_service.GeocodingError): await geocoding_service.geocode('  ')
 
 
 class ReferenceTests(unittest.IsolatedAsyncioTestCase):

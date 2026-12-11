@@ -21,7 +21,7 @@ from app.models.route_response import RouteResponse
 from app.models.segment_result import SegmentResult
 from app.services.api_quota_manager import can_call_api
 from app.services.search_scope import LEVEL_LABELS, select_endpoint_indices, directional_pair_count
-from app.services import google_routes, reference_route_provider, geocoding, highway_pricing, toll_rates
+from app.services import geocoding_service, google_routes, reference_route_provider, highway_pricing, toll_rates
 from app.services.osm_junctions import JunctionsDataNotFoundError, extract_ic_jct_list_along_route
 from app.services.osrm_access import for_interchange, resolve_interchange
 from app.services.osrm_runtime import record_access
@@ -82,7 +82,7 @@ class RouteService:
     async def _compute(self, req):
         try:
             return await self._calculate(req)
-        except geocoding.GeocodingError as exc:
+        except geocoding_service.GeocodingError as exc:
             raise HTTPException(
                 status_code=exc.status_code,
                 detail=str(exc),
@@ -177,8 +177,8 @@ class RouteService:
         if lat is not None and lng is not None:
             return lat, lng
 
-        geo = await geocoding.geocode(address)
-        return geo.coordinates
+        geocoding_results: list[geocoding_service.GeocodingResult]  = await geocoding_service.geocode(address)
+        return geocoding_results.coordinates
 
     async def _resolve_coordinates(self, req):
         origin = await self._resolve_location(
