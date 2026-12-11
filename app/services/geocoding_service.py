@@ -155,7 +155,7 @@ class GeocodingService:
             failures = 0
             # providers = (("abr", self._abr_geocode, normalized, settings.geocoding_local_timeout_seconds),
             #             ("nominatim", self._nominatim_geocode, original_address, settings.nominatim_timeout_seconds))
-            providers = ("nominatim", self._nominatim_geocode, original_address, settings.nominatim_timeout_seconds)
+            providers = [("nominatim", self._nominatim_geocode, original_address, settings.nominatim_timeout_seconds)]
             for source, lookup, query, timeout in providers:
                 try:
                     results: list[GeocodingResult] = await asyncio.wait_for(lookup(query), timeout=timeout)
