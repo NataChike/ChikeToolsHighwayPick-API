@@ -5,6 +5,7 @@ import httpx
 from fastapi import HTTPException
 
 from app.config import settings
+from app.models.address_suggest_response import AddressSuggestResponse
 
 
 class AddressSuggestService:
@@ -36,7 +37,11 @@ class AddressSuggestService:
             await self.http_client.aclose()
             self.http_client = None
 
-    async def address_suggest(self, query: str):
+    async def address_suggest(
+        self,
+        query: str
+    ) -> list[AddressSuggestResponse]:
+
         query = query.strip()
 
         if self.http_client is None:
@@ -70,13 +75,27 @@ class AddressSuggestService:
             )
 
             response.raise_for_status()
-
             results = response.json()
 
-            # キャッシュ保存
-            await self.save_cache(cache_key, results)
+            # 必要な情報だけを抽出
+            address_suggest_response: list[AddressSuggestResponse] = []
 
-            return results
+            for item in results:
+                address_suggest_response.append(
+                    AddressSuggestResponse(
+                        lat=item["lat"],
+                        lon=item["lon"],
+                        suggestion_label=self.create_suggestion_label(item),
+                    )
+                )
+
+            # キャッシュ保存
+            await self.save_cache(
+                cache_key,
+                address_suggest_response
+            )
+
+            return address_suggest_response
 
         except httpx.TimeoutException:
             raise HTTPException(
@@ -97,10 +116,9 @@ class AddressSuggestService:
             )
 
     async def get_cached_result(self, key: str):
+
         async with self.cache_lock:
-
             item = self.search_cache.get(key)
-
             if item is None:
                 return None
 
@@ -115,7 +133,6 @@ class AddressSuggestService:
     async def save_cache(self, key: str, result):
 
         async with self.cache_lock:
-
             now = time.monotonic()
 
             # 有効期限切れキャッシュを削除
@@ -144,3 +161,56 @@ class AddressSuggestService:
                 self.search_cache.pop(oldest_key, None)
 
             self.search_cache[key] = (now, result)
+
+    def create_suggestion_label(self, item: dict) -> str:
+
+        address = item.get("address") or {}
+
+        # 郵便番号
+        postcode = address.get("postcode", "")
+
+        # 都道府県
+        prefecture = (
+            address.get("state")
+            or address.get("province")
+            or ""
+        )
+
+        # 市区町村
+        city = address.get("city", "")
+
+        if city:
+            municipality = city
+        else:
+            # 郡
+            county = address.get("county", "")
+
+            # 町村
+            town = (
+                address.get("town")
+                or address.get("village")
+                or address.get("municipality")
+                or ""
+            )
+
+            if county and town:
+                municipality = f"{county}{town}"
+            else:
+                municipality = town or county
+
+        parts = []
+
+        if postcode:
+            parts.append(f"[{postcode}]")
+
+        if prefecture:
+            parts.append(prefecture)
+
+        if municipality:
+            parts.append(municipality)
+
+        # 必要な情報が取得できなかった場合
+        if not parts:
+            return item.get("display_name", "")
+
+        return " ".join(parts)
