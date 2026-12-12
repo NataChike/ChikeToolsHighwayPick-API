@@ -15,7 +15,7 @@ service = AddressSuggestService()
     "/",
     summary="住所サジェストAPI",
     description="検索ワードから住所候補を出力する",
-    response_model=AddressSuggestResponse,
+    response_model=list[AddressSuggestResponse],
     dependencies=[Depends(check_rate_limit)],
 )
 async def address_suggest(query: str = Query(..., min_length=1, max_length=200)):
