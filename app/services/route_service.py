@@ -104,8 +104,8 @@ class RouteService:
         stages = {}
 
         # 出発地・目的地の座標を取得
-        origin, destination = await self._resolve_coordinates(req)
-        stages["geocoding_s"] = round(time.perf_counter() - started, 3)
+        origin: LatLng = LatLng(req.origin_lat, req.origin_lng)
+        destination: LatLng = LatLng(req.destination_lat, req.destination_lng)
 
         # 参考経路とIC/JCT一覧を取得
         reference_data: ReferenceData = await self._get_reference_data(
@@ -143,7 +143,7 @@ class RouteService:
         )
 
         # OSRMによる経路計算
-        patterns, skipped, detail_checks = await self._calculate_patterns(
+        patterns, skipped = await self._calculate_patterns(
             origin,
             destination,
             endpoints,
@@ -167,33 +167,6 @@ class RouteService:
             missing=missing,
             skipped=skipped,
         )
-
-    # =========================================================
-    # 出発地・目的地の座標取得
-    # =========================================================
-
-    async def _resolve_location(self, lat, lng, address):
-        """座標が指定されていれば使用し、なければ住所をジオコーディングする。"""
-        if lat is not None and lng is not None:
-            return lat, lng
-
-        geocoding_results: list[geocoding_service.GeocodingResult]  = await geocoding_service.geocode(address)
-        return geocoding_results.coordinates
-
-    async def _resolve_coordinates(self, req):
-        origin = await self._resolve_location(
-            req.origin_lat,
-            req.origin_lng,
-            req.origin,
-        )
-
-        destination = await self._resolve_location(
-            req.destination_lat,
-            req.destination_lng,
-            req.destination,
-        )
-
-        return origin, destination
 
     # =========================================================
     # 参考経路・IC/JCT一覧の取得

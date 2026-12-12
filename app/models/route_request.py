@@ -3,12 +3,6 @@ from app.services.search_scope import SearchLevel
 from pydantic import BaseModel, Field, model_validator
 
 class RouteRequest(BaseModel):
-    # 出発地住所（表示用ラベルとしても使う）
-    origin: str
-
-    # 目的地住所（表示用ラベルとしても使う）
-    destination: str
-
     # 検索レベルはスタンダード
     search_level: SearchLevel = "standard"
 

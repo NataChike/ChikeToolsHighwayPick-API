@@ -74,5 +74,9 @@ class Settings(BaseSettings):
     google_routes_url: str = "https://routes.googleapis.com/directions/v2:computeRoutes"
     google_maps_api_key: str
 
+    # Nominatimキャッシュ設定
+    nominatim_cache_ttl = 300       # 5分
+    nominatim_cache_max_size = 500  # 最大500件
+
 
 settings = Settings()
