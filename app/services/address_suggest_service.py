@@ -77,23 +77,27 @@ class AddressSuggestService:
             response.raise_for_status()
             results = response.json()
 
-            # 必要な情報だけを抽出
             address_suggest_response: list[AddressSuggestResponse] = []
+            seen_labels: set[str] = set()
 
             for item in results:
+                suggestion_label = self.create_suggestion_label(item)
+
+                # suggestion_label が重複していたらスキップ
+                if suggestion_label in seen_labels:
+                    continue
+
+                seen_labels.add(suggestion_label)
+
                 address_suggest_response.append(
                     AddressSuggestResponse(
                         lat=item["lat"],
                         lon=item["lon"],
-                        suggestion_label=self.create_suggestion_label(item),
+                        suggestion_label=suggestion_label,
                     )
                 )
 
-            # キャッシュ保存
-            await self.save_cache(
-                cache_key,
-                address_suggest_response
-            )
+            await self.save_cache(cache_key, address_suggest_response)
 
             return address_suggest_response
 
