@@ -39,9 +39,6 @@ class AddressSuggestService:
     async def address_suggest(self, query: str):
         query = query.strip()
 
-        if len(query) < 3:
-            return []
-
         if self.http_client is None:
             raise HTTPException(
                 status_code=503,
