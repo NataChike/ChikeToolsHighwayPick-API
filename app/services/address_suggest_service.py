@@ -163,7 +163,6 @@ class AddressSuggestService:
             self.search_cache[key] = (now, result)
 
     def create_suggestion_label(self, item: dict) -> str:
-
         address = item.get("address") or {}
 
         # 郵便番号
@@ -176,27 +175,32 @@ class AddressSuggestService:
             or ""
         )
 
-        # 市区町村
-        city = address.get("city", "")
+        # 郡
+        county = address.get("county", "")
 
-        if city:
-            municipality = city
-        else:
-            # 郡
-            county = address.get("county", "")
+        # 市区町村・町村
+        city = (
+            address.get("city")
+            or address.get("town")
+            or address.get("village")
+            or address.get("municipality")
+            or ""
+        )
 
-            # 町村
-            town = (
-                address.get("town")
-                or address.get("village")
-                or address.get("municipality")
-                or ""
-            )
+        # 地区名
+        area = (
+            address.get("suburb")
+            or address.get("quarter")
+            or address.get("neighbourhood")
+            or ""
+        )
 
-            if county and town:
-                municipality = f"{county}{town}"
-            else:
-                municipality = town or county
+        # 建物名・施設名
+        building = (
+            address.get("building")
+            or item.get("name")
+            or ""
+        )
 
         parts = []
 
@@ -206,8 +210,19 @@ class AddressSuggestService:
         if prefecture:
             parts.append(prefecture)
 
-        if municipality:
-            parts.append(municipality)
+        if county and city:
+            parts.append(county)
+            parts.append(city)
+        elif city:
+            parts.append(city)
+        elif county:
+            parts.append(county)
+
+        if area:
+            parts.append(area)
+
+        if building and building not in parts:
+            parts.append(building)
 
         # 必要な情報が取得できなかった場合
         if not parts:
