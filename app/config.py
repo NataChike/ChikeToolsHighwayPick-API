@@ -75,8 +75,8 @@ class Settings(BaseSettings):
     google_maps_api_key: str
 
     # Nominatimキャッシュ設定
-    nominatim_cache_ttl = 300       # 5分
-    nominatim_cache_max_size = 500  # 最大500件
+    nominatim_cache_ttl: int = 300       # 5分
+    nominatim_cache_max_size: int = 500  # 最大500件
 
 
 settings = Settings()
