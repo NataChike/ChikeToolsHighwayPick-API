@@ -16,8 +16,8 @@ async def _compute_routes(
 ) -> dict:
     """Routes API computeRoutes を呼び出し、生レスポンス(routes[0])を返す"""
     body = {
-        "origin": {"location": {"latLng": {"latitude": origin[0], "longitude": origin[1]}}},
-        "destination": {"location": {"latLng": {"latitude": destination[0], "longitude": destination[1]}}},
+        "origin": {"location": {"latLng": {"latitude": origin.lat, "longitude": origin.lng}}},
+        "destination": {"location": {"latLng": {"latitude": destination.lat, "longitude": destination.lng}}},
         "travelMode": "DRIVE",
         "routingPreference": "TRAFFIC_UNAWARE",
         "routeModifiers": {
