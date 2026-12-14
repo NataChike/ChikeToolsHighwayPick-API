@@ -104,8 +104,8 @@ class RouteService:
         stages = {}
 
         # 出発地・目的地の座標を取得
-        origin: LatLng = LatLng(req.origin_lat, req.origin_lng)
-        destination: LatLng = LatLng(req.destination_lat, req.destination_lng)
+        origin: LatLng = LatLng(lat=req.origin_lat, lng=req.origin_lng)
+        destination: LatLng = LatLng(lat=req.destination_lat, lng=req.destination_lng)
 
         # 参考経路とIC/JCT一覧を取得
         reference_data: ReferenceData = await self._get_reference_data(
