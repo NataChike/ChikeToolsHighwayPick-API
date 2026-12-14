@@ -143,7 +143,7 @@ class RouteService:
         )
 
         # OSRMによる経路計算
-        patterns, skipped = await self._calculate_patterns(
+        patterns, skipped, detail_checks = await self._calculate_patterns(
             origin,
             destination,
             endpoints,
@@ -470,7 +470,7 @@ class RouteService:
                 # 出発地から高速入口までの一般道経路
                 cache[key] = await client.route(
                     "surface",
-                    origin,
+                    (origin.lat, origin.lng),
                     point.coordinates,
                     radiuses=(
                         settings.osrm_station_radius_m,
@@ -486,7 +486,7 @@ class RouteService:
                 cache[key] = await client.route(
                     "surface",
                     point.coordinates,
-                    destination,
+                    (destination.lat, destination.lng),
                     radiuses=(
                         settings.osrm_endpoint_radius_m,
                         settings.osrm_station_radius_m,
@@ -994,12 +994,12 @@ class RouteService:
             )
         return RouteResponse(
             origin=LatLng(
-                lat=origin[0],
-                lng=origin[1],
+                lat=origin.lat,
+                lng=origin.lng,
             ),
             destination=LatLng(
-                lat=destination[0],
-                lng=destination[1],
+                lat=destination.lat,
+                lng=destination.lng,
             ),
             fastest_route_distance_km=fastest_route_distance_km,
             fastest_route_duration_min=fastest_route_duration_min,
